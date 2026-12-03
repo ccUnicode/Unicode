@@ -6,18 +6,19 @@
  * or a director. Directors view all areas but manage only their own; GTH manages all areas.
  */
 
-const SECRET_KEY = import.meta.env.ADMIN_PASSWORD;
+const getSecretKey = () => import.meta.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD;
 
 export type AdminSession = { role: 'admin' } | { role: 'demo' } | { role: 'director'; email: string; area: string; name?: string };
 
 async function getHmacKey(demo = false): Promise<CryptoKey> {
-  if (!SECRET_KEY) throw new Error('La autenticación administrativa no está configurada.');
+  const secretKey = getSecretKey();
+  if (!secretKey) throw new Error('La autenticación administrativa no está configurada.');
   const demoSecret = import.meta.env.ADMIN_DEMO_PASSWORD || process.env.ADMIN_DEMO_PASSWORD;
   if (demo && !demoSecret) throw new Error("El acceso de demostración está desactivado.");
   const enc = new TextEncoder();
   return await crypto.subtle.importKey(
     "raw",
-    enc.encode(demo ? `${SECRET_KEY}:demo:${demoSecret}` : SECRET_KEY),
+    enc.encode(demo ? `${secretKey}:demo:${demoSecret}` : secretKey),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"]
@@ -36,6 +37,14 @@ const decodePayload = (value: string) => JSON.parse(new TextDecoder().decode(Uin
 
 /** GTH directors and the shared password manage the call; other directors view all applications and decide only for their area. */
 export const managesRecruitment = (session: AdminSession | null) => session?.role === 'admin' || session?.role === 'demo' || (session?.role === 'director' && session.area === 'GTH');
+
+/** GTH, DCC and admin can directly edit and publish requirements for any area. */
+export const canEditAllAreaProfiles = (session: AdminSession | null) =>
+  session?.role === 'admin' || (session?.role === 'director' && (session.area === 'GTH' || session.area === 'DCC'));
+
+/** Any authenticated admin, demo or area director can access the recruitment configuration / area requirements panel. */
+export const canAccessRecruitmentPanel = (session: AdminSession | null) =>
+  session?.role === 'admin' || session?.role === 'demo' || session?.role === 'director';
 
 export const sessionStore = {
   async createToken(session: AdminSession = { role: 'admin' }): Promise<string> {
