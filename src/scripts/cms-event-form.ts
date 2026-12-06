@@ -1,0 +1,377 @@
+import {
+  buildEventPayload,
+  slugifyEventTitle,
+  toDateInputValue,
+  validateEventImageFile,
+  type CmsEventFormValues,
+  type CmsEventViewModel,
+} from '../lib/cms/events-ui';
+import { getCmsStatusBadgeMeta } from '../lib/cms/navigation';
+import type { CmsEditorialStatus } from '../types/cms';
+
+type SaveAction = 'draft' | 'pending_review' | 'published';
+
+function getEl<T extends HTMLElement>(id: string): T | null {
+  return document.getElementById(id) as T | null;
+}
+
+function getInputValue(id: string): string {
+  return getEl<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(id)?.value ?? '';
+}
+
+function setInputValue(id: string, value: string): void {
+  const el = getEl<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(id);
+  if (el) el.value = value;
+}
+
+function renderStatusBadge(status: CmsEditorialStatus): void {
+  const container = getEl('event-status-badge-container');
+  if (!container) return;
+  const meta = getCmsStatusBadgeMeta(status);
+  container.innerHTML = '';
+
+  const badge = document.createElement('span');
+  badge.className = `inline-flex items-center gap-1.5 rounded-full border whitespace-nowrap px-2.5 py-1 text-xs ${meta.badgeClass}`;
+
+  const dot = document.createElement('span');
+  dot.className = `w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`;
+  dot.setAttribute('aria-hidden', 'true');
+
+  const label = document.createElement('span');
+  label.textContent = meta.label;
+
+  badge.append(dot, label);
+  container.appendChild(badge);
+}
+
+function showAlert(message: string, variant: 'error' | 'success'): void {
+  const box = getEl('event-form-alert');
+  const text = getEl('event-form-alert-text');
+  if (!box || !text) return;
+
+  text.textContent = message;
+  box.className =
+    variant === 'error'
+      ? 'rounded-2xl border p-4 text-sm flex items-start justify-between gap-3 border-red-500/40 bg-red-500/10 text-red-300'
+      : 'rounded-2xl border p-4 text-sm flex items-start justify-between gap-3 border-[#75D32D]/40 bg-[#75D32D]/10 text-[#94e65a]';
+  box.classList.remove('hidden');
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function hideAlert(): void {
+  getEl('event-form-alert')?.classList.add('hidden');
+}
+
+function updateThumbnailPreview(url: string): void {
+  const img = getEl<HTMLImageElement>('event-thumbnail-preview');
+  const placeholder = getEl('event-thumbnail-placeholder');
+  if (!img || !placeholder) return;
+
+  const trimmed = url.trim();
+  if (!trimmed) {
+    img.src = '';
+    img.classList.add('hidden');
+    placeholder.classList.remove('hidden');
+    return;
+  }
+
+  img.src = trimmed;
+  img.classList.remove('hidden');
+  placeholder.classList.add('hidden');
+}
+
+function readFormValues(): CmsEventFormValues {
+  return {
+    title: getInputValue('event-title'),
+    slug: getInputValue('event-slug'),
+    summary: getInputValue('event-summary'),
+    description: getInputValue('event-description'),
+    eventDate: getInputValue('event-date'),
+    endDate: getInputValue('event-end-date'),
+    displayDate: getInputValue('event-display-date'),
+    timeRange: getInputValue('event-time-range'),
+    location: getInputValue('event-location'),
+    category: getInputValue('event-category'),
+    areaScope: getInputValue('event-area-scope'),
+    speaker: getInputValue('event-speaker'),
+    thumbnailUrl: getInputValue('event-thumbnail-url'),
+    externalUrl: getInputValue('event-external-url'),
+    attendeesCount: getInputValue('event-attendees'),
+    highlightsText: getInputValue('event-highlights'),
+    isFeatured: Boolean(getEl<HTMLInputElement>('event-featured')?.checked),
+  };
+}
+
+function populateForm(event: CmsEventViewModel): void {
+  setInputValue('event-title', event.title);
+  setInputValue('event-slug', event.slug);
+  setInputValue('event-summary', event.summary ?? '');
+  setInputValue('event-description', event.description);
+  setInputValue('event-date', toDateInputValue(event.event_date));
+  setInputValue('event-end-date', toDateInputValue(event.end_date));
+  setInputValue('event-display-date', event.display_date ?? '');
+  setInputValue('event-time-range', event.time_range ?? '');
+  setInputValue('event-location', event.location);
+  setInputValue('event-category', event.category);
+  setInputValue('event-area-scope', event.area_scope);
+  setInputValue('event-speaker', event.speaker ?? '');
+  setInputValue('event-thumbnail-url', event.thumbnail_url);
+  setInputValue('event-external-url', event.external_url ?? '');
+  setInputValue('event-attendees', String(event.attendees_count ?? 0));
+  setInputValue('event-highlights', Array.isArray(event.highlights) ? event.highlights.join(', ') : '');
+
+  const featuredCheckbox = getEl<HTMLInputElement>('event-featured');
+  if (featuredCheckbox) {
+    featuredCheckbox.checked = Boolean(event.is_featured);
+  }
+
+  renderStatusBadge(event.status);
+  updateThumbnailPreview(event.thumbnail_url);
+}
+
+async function uploadBannerFile(file: File, areaScope: string): Promise<string> {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('bucket', 'events-media');
+  formData.append('area', areaScope);
+
+  const response = await fetch('/api/cms/media/upload', {
+    method: 'POST',
+    body: formData,
+  });
+
+  const json = await response.json();
+  if (!response.ok || !json?.data?.publicUrl) {
+    throw new Error(json?.error?.message || 'No se pudo subir la imagen a Supabase Storage.');
+  }
+
+  return json.data.publicUrl as string;
+}
+
+export function initCmsEventForm(): void {
+  const root = getEl('cms-event-form-root');
+  if (!root || root.dataset.cmsBound === 'true') return;
+  root.dataset.cmsBound = 'true';
+
+  const mode = (root.dataset.mode === 'edit' ? 'edit' : 'create') as 'create' | 'edit';
+  let currentEventId = root.dataset.eventId || '';
+  let slugEditedManually = mode === 'edit';
+  let pendingFile: File | null = null;
+  let previewObjectUrl: string | null = null;
+
+  const form = getEl<HTMLFormElement>('cms-event-form');
+  const loadingEl = getEl('event-form-loading');
+  const titleInput = getEl<HTMLInputElement>('event-title');
+  const slugInput = getEl<HTMLInputElement>('event-slug');
+  const fileInput = getEl<HTMLInputElement>('event-thumbnail-file');
+  const urlInput = getEl<HTMLInputElement>('event-thumbnail-url');
+  const uploadStatus = getEl('event-upload-status');
+
+  getEl('event-form-alert-close')?.addEventListener('click', hideAlert);
+
+  titleInput?.addEventListener('input', () => {
+    if (!slugEditedManually && slugInput) {
+      slugInput.value = slugifyEventTitle(titleInput.value);
+    }
+  });
+
+  slugInput?.addEventListener('input', () => {
+    slugEditedManually = slugInput.value.trim().length > 0;
+  });
+
+  urlInput?.addEventListener('input', () => {
+    pendingFile = null;
+    updateThumbnailPreview(urlInput.value);
+  });
+
+  fileInput?.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+
+    const check = validateEventImageFile(file);
+    if (!check.valid) {
+      showAlert(check.error || 'Archivo inválido.', 'error');
+      fileInput.value = '';
+      return;
+    }
+
+    hideAlert();
+    pendingFile = file;
+    if (previewObjectUrl) {
+      URL.revokeObjectURL(previewObjectUrl);
+    }
+    previewObjectUrl = URL.createObjectURL(file);
+    updateThumbnailPreview(previewObjectUrl);
+
+    if (uploadStatus) {
+      uploadStatus.textContent = `Archivo listo para subir: ${file.name}`;
+      uploadStatus.classList.remove('hidden');
+    }
+  });
+
+  async function setSavingState(isSaving: boolean): Promise<void> {
+    const actionIds = [
+      'btn-publish-direct',
+      'btn-submit-review',
+      'btn-save-draft',
+      'btn-return-draft',
+      'btn-archive-event',
+    ];
+    for (const id of actionIds) {
+      const btn = getEl<HTMLButtonElement>(id);
+      if (btn) btn.disabled = isSaving;
+    }
+  }
+
+  async function handleSave(targetAction: SaveAction): Promise<void> {
+    hideAlert();
+    if (!form) return;
+
+    const values = readFormValues();
+    if (!values.title.trim() || !values.description.trim() || !values.eventDate || !values.location.trim()) {
+      showAlert('Completa los campos obligatorios: título, descripción, fecha de inicio y ubicación.', 'error');
+      return;
+    }
+
+    if (!values.thumbnailUrl.trim() && !pendingFile) {
+      showAlert('Selecciona o ingresa una imagen de banner para el evento.', 'error');
+      return;
+    }
+
+    await setSavingState(true);
+
+    try {
+      if (pendingFile) {
+        if (uploadStatus) {
+          uploadStatus.textContent = 'Subiendo imagen a Supabase Storage...';
+          uploadStatus.classList.remove('hidden');
+        }
+        const uploadedUrl = await uploadBannerFile(pendingFile, values.areaScope);
+        values.thumbnailUrl = uploadedUrl;
+        setInputValue('event-thumbnail-url', uploadedUrl);
+        pendingFile = null;
+        if (uploadStatus) {
+          uploadStatus.textContent = 'Imagen subida correctamente.';
+        }
+      }
+
+      const payload = buildEventPayload(values);
+      const endpoint = currentEventId ? `/api/cms/events/${currentEventId}` : '/api/cms/events';
+      const method = currentEventId ? 'PATCH' : 'POST';
+
+      const saveRes = await fetch(endpoint, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const saveJson = await saveRes.json();
+      if (!saveRes.ok || !saveJson?.data) {
+        throw new Error(saveJson?.error?.message || 'Error al guardar los datos del evento.');
+      }
+
+      let savedEvent = saveJson.data as CmsEventViewModel;
+      currentEventId = savedEvent.id;
+
+      if (targetAction !== 'draft' && savedEvent.status !== targetAction) {
+        const statusRes = await fetch(`/api/cms/events/${savedEvent.id}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: targetAction }),
+        });
+        const statusJson = await statusRes.json();
+        if (!statusRes.ok || !statusJson?.data) {
+          throw new Error(
+            statusJson?.error?.message || 'Evento guardado, pero falló el cambio de estado editorial.'
+          );
+        }
+        savedEvent = statusJson.data as CmsEventViewModel;
+      }
+
+      renderStatusBadge(savedEvent.status);
+      const successMessages: Record<SaveAction, string> = {
+        draft: 'Borrador guardado correctamente.',
+        pending_review: 'Evento enviado a revisión correctamente.',
+        published: 'Evento publicado directamente en ccunicode.org.',
+      };
+      showAlert(successMessages[targetAction], 'success');
+
+      if (mode === 'create') {
+        setTimeout(() => {
+          window.location.href = `/admin/events/${savedEvent.id}`;
+        }, 700);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Error inesperado al guardar el evento.';
+      showAlert(message, 'error');
+    } finally {
+      await setSavingState(false);
+    }
+  }
+
+  async function transitionStatus(nextStatus: CmsEditorialStatus, reviewComment?: string): Promise<void> {
+    if (!currentEventId) return;
+    hideAlert();
+    await setSavingState(true);
+
+    try {
+      const res = await fetch(`/api/cms/events/${currentEventId}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(reviewComment ? { review_comment: reviewComment } : {}),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.data) {
+        throw new Error(json?.error?.message || 'No se pudo actualizar el estado del evento.');
+      }
+
+      const updated = json.data as CmsEventViewModel;
+      renderStatusBadge(updated.status);
+      showAlert(`Estado actualizado a ${getCmsStatusBadgeMeta(updated.status).label}.`, 'success');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Error al cambiar el estado.';
+      showAlert(message, 'error');
+    } finally {
+      await setSavingState(false);
+    }
+  }
+
+  getEl('btn-save-draft')?.addEventListener('click', () => handleSave('draft'));
+  getEl('btn-submit-review')?.addEventListener('click', () => handleSave('pending_review'));
+  getEl('btn-publish-direct')?.addEventListener('click', () => handleSave('published'));
+  getEl('btn-archive-event')?.addEventListener('click', () => transitionStatus('archived'));
+
+  const rejectModal = getEl<HTMLDialogElement>('event-reject-modal');
+  getEl('btn-return-draft')?.addEventListener('click', () => {
+    rejectModal?.showModal();
+    document.body.style.overflow = 'hidden';
+  });
+
+  getEl('confirm-return-draft-btn')?.addEventListener('click', async () => {
+    const comment = getInputValue('event-review-comment').trim();
+    rejectModal?.close();
+    await transitionStatus('draft', comment || undefined);
+  });
+
+  if (mode === 'edit' && currentEventId) {
+    (async () => {
+      try {
+        const res = await fetch(`/api/cms/events/${currentEventId}`);
+        const json = await res.json();
+        if (!res.ok || !json?.data) {
+          throw new Error(json?.error?.message || 'No se pudo cargar el evento solicitado.');
+        }
+        populateForm(json.data as CmsEventViewModel);
+        loadingEl?.classList.add('hidden');
+        form?.classList.remove('hidden');
+      } catch (error) {
+        loadingEl?.classList.add('hidden');
+        const message = error instanceof Error ? error.message : 'Error cargando evento.';
+        showAlert(message, 'error');
+      }
+    })();
+  }
+}

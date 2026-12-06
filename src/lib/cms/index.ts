@@ -3,5 +3,7 @@ export * from './cache';
 export * from './fallback';
 export * from './auth';
 export * from './navigation';
+export * from './events-ui';
+
 
 

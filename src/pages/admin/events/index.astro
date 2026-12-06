@@ -1,0 +1,214 @@
+---
+export const prerender = false;
+
+import CmsButton from '../../../components/cms/CmsButton.astro';
+import CmsCard from '../../../components/cms/CmsCard.astro';
+import CmsEmptyState from '../../../components/cms/CmsEmptyState.astro';
+import CmsLoadingSkeleton from '../../../components/cms/CmsLoadingSkeleton.astro';
+import CmsModal from '../../../components/cms/CmsModal.astro';
+import CmsLayout from '../../../layouts/CmsLayout.astro';
+import { CMS_EVENT_CATEGORY_OPTIONS } from '../../../lib/cms/events-ui';
+import { CMS_AREA_LABELS, isGlobalScopeUser } from '../../../lib/cms/navigation';
+import { CMS_AREA_IDS } from '../../../types/cms';
+
+const user = Astro.locals.user;
+
+if (!user) {
+  return Astro.redirect('/admin/login?redirect=/admin/events');
+}
+
+const isGlobal = isGlobalScopeUser(user);
+const statusTabs = [
+  { value: '', label: 'Todos' },
+  { value: 'published', label: 'Publicados' },
+  { value: 'pending_review', label: 'En Revisión' },
+  { value: 'draft', label: 'Borradores' },
+  { value: 'archived', label: 'Archivados' },
+] as const;
+---
+
+<CmsLayout
+  title="Eventos"
+  subtitle="Administración editorial del calendario y cartelera de UNICODE"
+  user={user}
+>
+  <Fragment slot="header-actions">
+    <CmsButton href="/admin/events/new" variant="primary" size="sm">
+      + Crear Evento
+    </CmsButton>
+  </Fragment>
+
+  <div
+    id="cms-events-list-root"
+    data-can-publish={String(user.canPublish)}
+    data-user-area={user.areaScope}
+    data-is-global={String(isGlobal)}
+    class="space-y-6"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filtrar eventos por estado">
+        {
+          statusTabs.map((tab, index) => (
+            <button
+              type="button"
+              role="tab"
+              data-status-tab={tab.value}
+              aria-selected={index === 0 ? 'true' : 'false'}
+              class={`px-4 py-2 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+                index === 0
+                  ? 'bg-unicode text-black border-unicode shadow-unicode-sm'
+                  : 'bg-[#0F0F0F] text-zinc-400 border-zinc-800 hover:text-white hover:border-zinc-700'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))
+        }
+      </div>
+
+      <div class="sm:hidden w-full">
+        <CmsButton href="/admin/events/new" variant="primary" size="sm" fullWidth>
+          + Crear Evento
+        </CmsButton>
+      </div>
+    </div>
+
+    <CmsCard padding="sm">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="sm:col-span-2">
+          <label for="events-search-input" class="sr-only">Buscar eventos</label>
+          <input
+            id="events-search-input"
+            type="search"
+            placeholder="Buscar por título, ponente o descripción..."
+            class="w-full bg-[#111111] border border-zinc-800 focus:border-unicode focus:ring-1 focus:ring-unicode rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none transition-all"
+          />
+        </div>
+
+        <div>
+          <label for="events-category-filter" class="sr-only">Filtrar por categoría</label>
+          <select
+            id="events-category-filter"
+            class="w-full bg-[#111111] border border-zinc-800 focus:border-unicode focus:ring-1 focus:ring-unicode rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none cursor-pointer"
+          >
+            <option value="">Todas las categorías</option>
+            {
+              CMS_EVENT_CATEGORY_OPTIONS.map((cat) => (
+                <option value={cat.value}>{cat.label}</option>
+              ))
+            }
+          </select>
+        </div>
+
+        <div>
+          <label for="events-area-filter" class="sr-only">Filtrar por área</label>
+          <select
+            id="events-area-filter"
+            disabled={!isGlobal}
+            class="w-full bg-[#111111] border border-zinc-800 focus:border-unicode focus:ring-1 focus:ring-unicode rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {
+              isGlobal ? (
+                <>
+                  <option value="">Todas las áreas</option>
+                  <option value="ALL">{CMS_AREA_LABELS.ALL}</option>
+                  {CMS_AREA_IDS.map((area) => (
+                    <option value={area}>{area}</option>
+                  ))}
+                </>
+              ) : (
+                <option value={user.areaScope} selected>
+                  Área: {user.areaScope}
+                </option>
+              )
+            }
+          </select>
+        </div>
+      </div>
+    </CmsCard>
+
+    <div id="events-list-loading">
+      <CmsLoadingSkeleton variant="rows" count={4} />
+    </div>
+
+    <div
+      id="events-list-error"
+      role="alert"
+      class="hidden rounded-2xl border border-red-500/40 bg-red-500/10 p-5 text-sm text-red-300 flex flex-wrap items-center justify-between gap-4"
+    >
+      <span id="events-list-error-text">No se pudo cargar el listado de eventos.</span>
+      <CmsButton id="events-retry-btn" type="button" variant="secondary" size="sm">
+        Reintentar
+      </CmsButton>
+    </div>
+
+    <div id="events-list-empty" class="hidden">
+      <CmsEmptyState
+        title="No se encontraron eventos"
+        description="Prueba ajustando los filtros de búsqueda o crea un nuevo evento para tu área."
+      >
+        <Fragment slot="action">
+          <CmsButton href="/admin/events/new" variant="primary" size="sm">
+            + Crear Primer Evento
+          </CmsButton>
+        </Fragment>
+      </CmsEmptyState>
+    </div>
+
+    <div
+      id="events-table-container"
+      class="hidden overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#0F0F0F]"
+    >
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-zinc-800 text-[11px] font-bold uppercase tracking-wider text-zinc-500 bg-zinc-950/60">
+              <th class="py-3.5 px-4">Evento</th>
+              <th class="py-3.5 px-4">Área</th>
+              <th class="py-3.5 px-4">Categoría</th>
+              <th class="py-3.5 px-4">Fecha</th>
+              <th class="py-3.5 px-4">Estado</th>
+              <th class="py-3.5 px-4 text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="events-table-tbody" class="divide-y divide-zinc-800/70 text-sm"></tbody>
+        </table>
+      </div>
+
+      <div class="px-4 py-3 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
+        <span id="events-pagination-summary">Mostrando 0 eventos</span>
+        <div class="flex items-center gap-2">
+          <CmsButton id="events-prev-page" type="button" variant="secondary" size="sm">
+            Anterior
+          </CmsButton>
+          <CmsButton id="events-next-page" type="button" variant="secondary" size="sm">
+            Siguiente
+          </CmsButton>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <CmsModal
+    id="events-action-modal"
+    title="Confirmar acción editorial"
+    description="Esta acción actualizará la visibilidad pública del evento."
+  >
+    <p id="events-action-modal-text" class="text-sm text-zinc-300"></p>
+    <Fragment slot="footer">
+      <CmsButton type="button" variant="secondary" size="sm" data-cms-modal-close>
+        Cancelar
+      </CmsButton>
+      <CmsButton id="events-action-confirm-btn" type="button" variant="primary" size="sm">
+        Confirmar
+      </CmsButton>
+    </Fragment>
+  </CmsModal>
+</CmsLayout>
+
+<script>
+  import { initCmsEventsList } from '../../../scripts/cms-events-list';
+
+  initCmsEventsList();
+  document.addEventListener('astro:page-load', initCmsEventsList);
+</script>
