@@ -1,0 +1,497 @@
+---
+/**
+ * Vista SSR de Bandeja de Pendientes de Revisión del CMS Unicode.
+ * Permite a Directores de Área, DCC y Admin aprobar en 1 clic o devolver
+ * a borrador con motivo obligatorio, además de consultar la auditoría reciente.
+ */
+export const prerender = false;
+
+import Layout from '../../../layouts/Layout.astro';
+import AuditHistoryList from '../../../components/cms/AuditHistoryList.astro';
+import EditorialActionBar from '../../../components/cms/EditorialActionBar.astro';
+import EditorialStatusBadge from '../../../components/cms/EditorialStatusBadge.astro';
+import { resolveCmsActor } from '../../../lib/cms/auth';
+import { listCmsAuditLogs } from '../../../lib/cms/audit-service';
+import { getCmsEditorialCapabilities } from '../../../lib/cms/editorial-workflow';
+import { CmsError } from '../../../lib/cms/errors';
+import { listPendingReviewItems } from '../../../lib/cms/review-queue-service';
+import type {
+  CmsActor,
+  CmsAuditLogRow,
+  CmsPendingReviewItem,
+} from '../../../types/cms';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+
+let actor: CmsActor | null = null;
+let authError: { status: number; message: string } | null = null;
+let pendingItems: CmsPendingReviewItem[] = [];
+let pendingTotal = 0;
+let auditLogs: CmsAuditLogRow[] = [];
+let loadError: string | null = null;
+
+try {
+  actor = await resolveCmsActor(
+    Astro.request,
+    Astro.locals as unknown as Record<string, unknown>,
+  );
+} catch (error) {
+  if (error instanceof CmsError) {
+    Astro.response.status = error.status;
+    authError = { status: error.status, message: error.message };
+  } else {
+    Astro.response.status = 500;
+    authError = {
+      status: 500,
+      message: 'Error interno al verificar tu sesión en el CMS.',
+    };
+  }
+}
+
+if (actor) {
+  try {
+    const [pendingResult, auditResult] = await Promise.all([
+      listPendingReviewItems(actor, Astro.url.searchParams),
+      listCmsAuditLogs(actor, { page: 1, pageSize: 15 }),
+    ]);
+    pendingItems = pendingResult.data;
+    pendingTotal = pendingResult.pagination.total;
+    auditLogs = auditResult.data;
+  } catch (error) {
+    if (error instanceof CmsError) {
+      loadError = error.message;
+      if (error.status >= 400 && error.status < 500) {
+        Astro.response.status = error.status;
+      }
+    } else {
+      loadError = 'No se pudo cargar la bandeja de revisión en este momento.';
+      Astro.response.status = 500;
+    }
+  }
+}
+
+const capabilities = actor ? getCmsEditorialCapabilities(actor) : null;
+
+const limaDateFormatter = new Intl.DateTimeFormat('es-PE', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'America/Lima',
+});
+
+function formatLimaDate(isoString: string | null): string {
+  if (!isoString) return 'Sin fecha';
+  const parsed = Date.parse(isoString);
+  if (Number.isNaN(parsed)) return isoString;
+  return `${limaDateFormatter.format(new Date(parsed))} (Lima)`;
+}
+---
+
+<Layout title="Bandeja de Revisión CMS">
+  <main class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
+    {authError || !actor || !capabilities ? (
+      <section class="max-w-lg mx-auto bg-zinc-900/90 border border-zinc-800 rounded-3xl p-8 text-center space-y-5 mt-8">
+        <p class="text-xs uppercase tracking-widest text-unicode font-semibold">
+          UNICODE · CMS EDITORIAL
+        </p>
+        <h1 class="text-2xl sm:text-3xl font-bold text-white">
+          Acceso <span class="text-unicode">restringido</span>
+        </h1>
+        <p class="text-sm text-zinc-300 leading-relaxed">
+          {authError?.message ?? 'Necesitas una sesión activa con permisos del CMS para ver esta bandeja.'}
+        </p>
+        <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
+          <a
+            href="/admin"
+            class="bg-unicode text-black font-bold text-sm px-6 py-2.5 rounded-full hover:bg-unicode-light transition-all shadow-unicode"
+          >
+            Ir al acceso administrativo
+          </a>
+          <a
+            href="/"
+            class="border border-zinc-700 text-zinc-300 font-semibold text-sm px-5 py-2.5 rounded-full hover:border-unicode hover:text-white transition-all"
+          >
+            Volver al inicio
+          </a>
+        </div>
+      </section>
+    ) : (
+      <div class="space-y-8">
+        <header class="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between border-b border-zinc-800 pb-6">
+          <div class="space-y-2">
+            <p class="text-xs uppercase tracking-widest text-unicode font-semibold">
+              CMS UNICODE · FLUJO EDITORIAL DUAL
+            </p>
+            <h1 class="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+              BANDEJA DE <span class="text-unicode">REVISIÓN</span>
+            </h1>
+            <p class="text-sm sm:text-base text-zinc-400 max-w-2xl">
+              Aprueba en un clic los contenidos enviados por delegados o devuélvelos a borrador con
+              observaciones trazables en <code class="text-zinc-200">cms_audit_logs</code>.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-2.5 text-xs space-y-0.5">
+              <p class="text-zinc-400">
+                Sesión: <span class="text-white font-semibold">{actor.email}</span>
+              </p>
+              <p class="text-zinc-400">
+                Rol: <span class="text-unicode font-semibold uppercase">{actor.role}</span> · Área:{' '}
+                <span class="text-zinc-200 font-semibold">{actor.area_scope}</span>
+              </p>
+            </div>
+            <a
+              href="/admin"
+              class="border border-unicode/30 text-unicode font-bold text-xs sm:text-sm px-5 py-2.5 rounded-full hover:border-unicode hover:shadow-unicode transition-all"
+            >
+              Panel principal
+            </a>
+          </div>
+        </header>
+
+        <EditorialActionBar actor={actor} mode="summary" />
+
+        <div
+          id="review-feedback"
+          role="status"
+          aria-live="polite"
+          hidden
+          class="rounded-2xl border px-5 py-3.5 text-sm font-medium"
+        ></div>
+
+        {loadError && (
+          <div
+            role="alert"
+            class="bg-red-500/10 border border-red-500/30 text-red-300 rounded-2xl px-5 py-4 text-sm"
+          >
+            {loadError}
+          </div>
+        )}
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <section class="lg:col-span-7 space-y-5" aria-labelledby="pending-queue-heading">
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <h2 id="pending-queue-heading" class="text-xl font-bold text-white">
+                  Pendientes de revisión
+                </h2>
+                <span
+                  id="pending-count-badge"
+                  class="bg-amber-500/15 text-amber-300 border border-amber-500/30 text-xs font-bold px-3 py-1 rounded-full"
+                >
+                  {pendingTotal}
+                </span>
+              </div>
+              <span class="text-xs text-zinc-400">Estado: pending_review</span>
+            </div>
+
+            {pendingItems.length === 0 ? (
+              <div
+                id="pending-empty-state"
+                class="bg-zinc-900/70 border border-zinc-800 rounded-3xl p-8 text-center space-y-2"
+              >
+                <p class="text-white font-semibold">No hay elementos pendientes de revisión</p>
+                <p class="text-sm text-zinc-400">
+                  Cuando un delegado envíe un evento a revisión dentro de tu ámbito, aparecerá aquí.
+                </p>
+              </div>
+            ) : (
+              <div id="pending-list" class="space-y-4">
+                {pendingItems.map((item) => (
+                  <article
+                    class="bg-zinc-900/90 border border-zinc-800 rounded-3xl p-6 space-y-4 transition-colors"
+                    data-review-card
+                    data-entity-id={item.entity_id}
+                    data-entity-type={item.entity_type}
+                  >
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                      <div class="space-y-1.5">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="bg-green-500/10 text-green-400 text-xs font-semibold px-3 py-0.5 rounded-full">
+                            {item.area_scope}
+                          </span>
+                          {item.category && (
+                            <span class="bg-zinc-800 text-zinc-300 text-xs px-2.5 py-0.5 rounded-full">
+                              {item.category}
+                            </span>
+                          )}
+                          <EditorialStatusBadge status={item.status} size="sm" />
+                        </div>
+                        <h3 class="text-lg font-bold text-white">{item.title}</h3>
+                        {item.slug && (
+                          <p class="text-xs font-mono text-zinc-500">/{item.slug}</p>
+                        )}
+                      </div>
+                      <span class="text-xs text-zinc-400">
+                        Enviado: {formatLimaDate(item.submitted_at)}
+                      </span>
+                    </div>
+
+                    {item.summary && (
+                      <p class="text-sm text-zinc-300 leading-relaxed">{item.summary}</p>
+                    )}
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-zinc-400 bg-black/35 border border-zinc-800/80 rounded-2xl p-3.5">
+                      <div>
+                        <span class="text-zinc-500 block">Autor / Creador</span>
+                        <span class="text-zinc-200 font-medium">
+                          {item.created_by_email ?? 'Registrado en sistema'}
+                        </span>
+                      </div>
+                      <div>
+                        <span class="text-zinc-500 block">Fecha del evento</span>
+                        <span class="text-zinc-200 font-medium">
+                          {formatLimaDate(item.event_date)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {item.latest_audit?.review_comment && (
+                      <div class="bg-black/40 border border-zinc-800 rounded-2xl px-4 py-3 text-xs text-zinc-300">
+                        <span class="text-zinc-400 font-semibold">Nota del envío: </span>
+                        <span>{item.latest_audit.review_comment}</span>
+                      </div>
+                    )}
+
+                    {capabilities.canApproveReviews ? (
+                      <div class="space-y-3 pt-1">
+                        <div class="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            data-approve-btn
+                            data-entity-id={item.entity_id}
+                            data-entity-type={item.entity_type}
+                            class="bg-unicode text-black font-bold text-xs sm:text-sm px-5 py-2.5 rounded-full hover:bg-unicode-light transition-all shadow-unicode cursor-pointer disabled:opacity-50"
+                          >
+                            Aprobar y publicar (1 clic)
+                          </button>
+                          <button
+                            type="button"
+                            data-reject-toggle
+                            data-entity-id={item.entity_id}
+                            aria-expanded="false"
+                            class="border border-red-500/40 text-red-300 font-semibold text-xs sm:text-sm px-5 py-2.5 rounded-full hover:bg-red-500/10 transition-all cursor-pointer disabled:opacity-50"
+                          >
+                            Devolver a borrador
+                          </button>
+                        </div>
+
+                        <form
+                          data-reject-form
+                          data-entity-id={item.entity_id}
+                          data-entity-type={item.entity_type}
+                          hidden
+                          class="bg-black/45 border border-zinc-800 rounded-2xl p-4 space-y-3"
+                        >
+                          <label class="block space-y-1.5">
+                            <span class="text-xs font-semibold text-zinc-300">
+                              Motivo de devolución (obligatorio, mín. 5 caracteres)
+                            </span>
+                            <textarea
+                              name="review_comment"
+                              required
+                              minlength="5"
+                              maxlength="1000"
+                              rows="3"
+                              placeholder="Ej. Falta confirmar el enlace de inscripción en Luma y corregir el horario."
+                              class="w-full bg-zinc-950 border border-zinc-700 focus:border-unicode focus:ring-1 focus:ring-unicode rounded-xl px-3.5 py-2.5 text-sm text-white outline-none placeholder:text-zinc-600"
+                            ></textarea>
+                          </label>
+                          <div class="flex flex-wrap items-center gap-2.5">
+                            <button
+                              type="submit"
+                              class="bg-red-500/20 border border-red-500/40 text-red-200 font-semibold text-xs px-4 py-2 rounded-full hover:bg-red-500/30 transition-all cursor-pointer disabled:opacity-50"
+                            >
+                              Confirmar devolución
+                            </button>
+                            <button
+                              type="button"
+                              data-reject-cancel
+                              class="text-xs text-zinc-400 hover:text-white px-3 py-2 cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        </form>
+                      </div>
+                    ) : (
+                      <p class="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3.5 py-2">
+                        Tu perfil de delegado no puede aprobar ni publicar; espera la revisión de Dirección o DCC.
+                      </p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <aside class="lg:col-span-5 space-y-4" aria-labelledby="audit-history-heading">
+            <div class="flex items-center justify-between gap-2">
+              <h2 id="audit-history-heading" class="text-xl font-bold text-white">
+                Trazabilidad reciente
+              </h2>
+              <span class="text-xs font-mono text-zinc-500">cms_audit_logs</span>
+            </div>
+            <AuditHistoryList logs={auditLogs} />
+          </aside>
+        </div>
+      </div>
+    )}
+  </main>
+
+  <script>
+    const feedbackEl = document.getElementById('review-feedback');
+    const pendingListEl = document.getElementById('pending-list');
+    const countBadgeEl = document.getElementById('pending-count-badge');
+
+    function showFeedback(message: string, tone: 'success' | 'error'): void {
+      if (!feedbackEl) return;
+      feedbackEl.hidden = false;
+      feedbackEl.textContent = message;
+      feedbackEl.className =
+        tone === 'success'
+          ? 'rounded-2xl border px-5 py-3.5 text-sm font-medium bg-unicode/15 border-unicode/40 text-unicode'
+          : 'rounded-2xl border px-5 py-3.5 text-sm font-medium bg-red-500/15 border-red-500/30 text-red-300';
+    }
+
+    function setCardBusy(card: Element, busy: boolean): void {
+      const buttons = card.querySelectorAll('button');
+      for (const button of buttons) {
+        if (button instanceof HTMLButtonElement) {
+          button.disabled = busy;
+        }
+      }
+    }
+
+    async function sendReviewDecision(
+      entityId: string,
+      entityType: string,
+      decision: 'approve' | 'reject',
+      reviewComment?: string,
+    ): Promise<void> {
+      const response = await fetch(
+        `/api/cms/review-queue/${encodeURIComponent(entityId)}/decision`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            decision,
+            entity_type: entityType,
+            ...(reviewComment ? { review_comment: reviewComment } : {}),
+          }),
+        },
+      );
+
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        throw new Error(payload.error || 'No se pudo procesar la decisión editorial.');
+      }
+    }
+
+    if (pendingListEl) {
+      pendingListEl.addEventListener('click', async (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLElement)) return;
+
+        const approveBtn = target.closest('[data-approve-btn]');
+        if (approveBtn instanceof HTMLButtonElement) {
+          const card = approveBtn.closest('[data-review-card]');
+          const entityId = approveBtn.dataset.entityId;
+          const entityType = approveBtn.dataset.entityType || 'cms_events';
+          if (!card || !entityId) return;
+
+          setCardBusy(card, true);
+          try {
+            await sendReviewDecision(entityId, entityType, 'approve');
+            card.remove();
+            if (countBadgeEl) {
+              const current = Number(countBadgeEl.textContent || '0');
+              if (Number.isFinite(current) && current > 0) {
+                countBadgeEl.textContent = String(current - 1);
+              }
+            }
+            showFeedback(
+              'Evento aprobado y publicado correctamente. Actualizando historial…',
+              'success',
+            );
+            window.setTimeout(() => window.location.reload(), 700);
+          } catch (err) {
+            setCardBusy(card, false);
+            showFeedback(
+              err instanceof Error ? err.message : 'Error al aprobar el elemento.',
+              'error',
+            );
+          }
+          return;
+        }
+
+        const rejectToggle = target.closest('[data-reject-toggle]');
+        if (rejectToggle instanceof HTMLButtonElement) {
+          const card = rejectToggle.closest('[data-review-card]');
+          const form = card?.querySelector('[data-reject-form]');
+          if (form instanceof HTMLFormElement) {
+            const nextHidden = !form.hidden;
+            form.hidden = nextHidden;
+            rejectToggle.setAttribute('aria-expanded', String(!nextHidden));
+          }
+          return;
+        }
+
+        const cancelBtn = target.closest('[data-reject-cancel]');
+        if (cancelBtn instanceof HTMLButtonElement) {
+          const card = cancelBtn.closest('[data-review-card]');
+          const form = card?.querySelector('[data-reject-form]');
+          const toggle = card?.querySelector('[data-reject-toggle]');
+          if (form instanceof HTMLFormElement) form.hidden = true;
+          if (toggle instanceof HTMLButtonElement) {
+            toggle.setAttribute('aria-expanded', 'false');
+          }
+        }
+      });
+
+      pendingListEl.addEventListener('submit', async (event) => {
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement) || !form.matches('[data-reject-form]')) return;
+        event.preventDefault();
+
+        const card = form.closest('[data-review-card]');
+        const entityId = form.dataset.entityId;
+        const entityType = form.dataset.entityType || 'cms_events';
+        const textarea = form.elements.namedItem('review_comment');
+        const comment = textarea instanceof HTMLTextAreaElement ? textarea.value.trim() : '';
+
+        if (comment.length < 5) {
+          showFeedback(
+            'El motivo de devolución debe tener al menos 5 caracteres.',
+            'error',
+          );
+          return;
+        }
+        if (!card || !entityId) return;
+
+        setCardBusy(card, true);
+        try {
+          await sendReviewDecision(entityId, entityType, 'reject', comment);
+          card.remove();
+          if (countBadgeEl) {
+            const current = Number(countBadgeEl.textContent || '0');
+            if (Number.isFinite(current) && current > 0) {
+              countBadgeEl.textContent = String(current - 1);
+            }
+          }
+          showFeedback(
+            'Evento devuelto a borrador con observación registrada. Actualizando historial…',
+            'success',
+          );
+          window.setTimeout(() => window.location.reload(), 700);
+        } catch (err) {
+          setCardBusy(card, false);
+          showFeedback(
+            err instanceof Error ? err.message : 'Error al devolver a borrador.',
+            'error',
+          );
+        }
+      });
+    }
+  </script>
+</Layout>
