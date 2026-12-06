@@ -6,9 +6,7 @@ import {
   CMS_AREA_SCOPES,
   CMS_CONTENT_STATUSES,
   CMS_EVENT_CATEGORIES,
-  type CmsActor,
   type CmsAreaScope,
-  type CmsAuditAction,
   type CmsContentStatus,
   type CmsEventCategory,
   type CmsEventCreateInput,
@@ -17,6 +15,12 @@ import {
   type CmsEventStatusTransitionInput,
   type CmsEventUpdateInput,
 } from '../../types/cms';
+import {
+  ALLOWED_STATUS_TRANSITIONS,
+  resolveEditorialTransition,
+  validateRejectionComment,
+  validateReviewComment,
+} from './editorial-workflow';
 import { CmsError } from './errors';
 
 const UUID_REGEX =
@@ -712,66 +716,16 @@ export function validateEventFilters(
 export function validateStatusTransitionInput(input: unknown): CmsEventStatusTransitionInput {
   const source = assertPlainObject(input);
   const status = validateContentStatus(source.status);
-  const review_comment = readOptionalString(
-    source.review_comment,
-    'comentario de revisión (review_comment)',
-    1000,
-    'review_comment',
-  );
+  const review_comment = validateReviewComment(source.review_comment);
   return {
     status,
     ...(review_comment ? { review_comment } : {}),
   };
 }
 
-const ALLOWED_STATUS_TRANSITIONS: Record<CmsContentStatus, readonly CmsContentStatus[]> = {
-  draft: ['pending_review', 'published', 'archived'],
-  pending_review: ['draft', 'published', 'archived'],
-  published: ['draft', 'archived'],
-  archived: ['draft', 'published'],
+export {
+  ALLOWED_STATUS_TRANSITIONS,
+  resolveEditorialTransition,
+  validateRejectionComment,
+  validateReviewComment,
 };
-
-export function resolveEditorialTransition(
-  actor: CmsActor,
-  fromStatus: CmsContentStatus,
-  toStatus: CmsContentStatus,
-): CmsAuditAction {
-  if (fromStatus === toStatus) {
-    throw new CmsError(
-      'invalid_transition',
-      `El evento ya se encuentra en estado '${toStatus}'.`,
-      400,
-    );
-  }
-
-  if (actor.role === 'delegate') {
-    if (fromStatus === 'published' || fromStatus === 'archived') {
-      throw new CmsError(
-        'forbidden',
-        'Un delegado no puede modificar ni cambiar el estado de un evento publicado o archivado.',
-        403,
-      );
-    }
-    if (toStatus === 'published' || toStatus === 'archived') {
-      throw new CmsError(
-        'forbidden',
-        'Un delegado no tiene permisos para publicar o archivar eventos; envíalo a revisión (pending_review).',
-        403,
-      );
-    }
-  }
-
-  if (!ALLOWED_STATUS_TRANSITIONS[fromStatus].includes(toStatus)) {
-    throw new CmsError(
-      'invalid_transition',
-      `Transición editorial no permitida de '${fromStatus}' a '${toStatus}'.`,
-      400,
-    );
-  }
-
-  if (toStatus === 'pending_review') return 'submit_review';
-  if (toStatus === 'published') return 'approve_publish';
-  if (toStatus === 'archived') return 'archive';
-  if (fromStatus === 'archived' && toStatus === 'draft') return 'restore';
-  return 'reject_to_draft';
-}

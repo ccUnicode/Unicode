@@ -180,3 +180,98 @@ export interface CmsAuditLogRow extends CmsAuditLogInsert {
   id: string;
   created_at: string;
 }
+
+export const CMS_REVIEWABLE_ENTITY_TYPES = [
+  'cms_events',
+  'cms_projects',
+  'cms_alliances',
+  'cms_board_members',
+] as const;
+
+export type CmsReviewableEntityType = (typeof CMS_REVIEWABLE_ENTITY_TYPES)[number];
+
+export const CMS_AUDIT_ENTITY_TYPES = [
+  'cms_events',
+  'cms_projects',
+  'cms_news',
+  'cms_alliances',
+  'cms_metrics',
+  'cms_board_members',
+  'recruitment_config',
+] as const;
+
+export type CmsAuditEntityType = (typeof CMS_AUDIT_ENTITY_TYPES)[number];
+
+export const CMS_REVIEW_DECISIONS = ['approve', 'reject'] as const;
+
+export type CmsReviewDecision = (typeof CMS_REVIEW_DECISIONS)[number];
+
+export interface CmsEditorialCapabilities {
+  role: CmsRole;
+  areaScope: CmsAreaScope;
+  isGlobalScope: boolean;
+  canPublishDirect: boolean;
+  canApproveReviews: boolean;
+  canArchive: boolean;
+  canRestore: boolean;
+  canHardDelete: boolean;
+  canSubmitForReview: boolean;
+  allowedInitialStatuses: readonly CmsContentStatus[];
+}
+
+export interface CmsPendingReviewFilters {
+  entity_type?: CmsReviewableEntityType;
+  area_scope?: CmsAreaScope;
+  page: number;
+  pageSize: number;
+}
+
+export interface CmsPendingReviewAuditSummary {
+  id: string;
+  action: CmsAuditAction;
+  actor_id: string | null;
+  actor_email: string;
+  review_comment: string | null;
+  created_at: string;
+}
+
+export interface CmsPendingReviewItem {
+  entity_type: CmsReviewableEntityType;
+  entity_id: string;
+  title: string;
+  slug: string | null;
+  summary: string | null;
+  category: string | null;
+  area_scope: CmsAreaScope;
+  status: 'pending_review';
+  thumbnail_url: string | null;
+  event_date: string | null;
+  created_by: string | null;
+  created_by_email: string | null;
+  submitted_at: string;
+  created_at: string;
+  updated_at: string;
+  latest_audit: CmsPendingReviewAuditSummary | null;
+}
+
+export interface CmsReviewDecisionInput {
+  decision: CmsReviewDecision;
+  entity_type: CmsReviewableEntityType;
+  review_comment?: string;
+}
+
+export interface CmsReviewDecisionResult {
+  data: CmsEventRow;
+  decision: CmsReviewDecision;
+  action: CmsAuditAction;
+  entity_type: CmsReviewableEntityType;
+}
+
+export interface CmsAuditLogFilters {
+  entity_type?: CmsAuditEntityType;
+  entity_id?: string;
+  action?: CmsAuditAction;
+  area_scope?: CmsAreaScope;
+  page: number;
+  pageSize: number;
+}
