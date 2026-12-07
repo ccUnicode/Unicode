@@ -6,8 +6,25 @@
  *
  * @component
  */
-interface Props { recruitment: { available: boolean; reason?: string | null; deploymentReady?: boolean; config: { title: string; enabled: boolean; opensAt: string | null; closesAt?: string | null; extensionAt?: string | null; areas: { id: string; enabled: boolean }[] } } }
-const { recruitment } = Astro.props;
+interface Props {
+  recruitment: {
+    available: boolean;
+    reason?: string | null;
+    deploymentReady?: boolean;
+    config: {
+      title: string;
+      enabled: boolean;
+      opensAt: string | null;
+      closesAt?: string | null;
+      extensionAt?: string | null;
+      areas: { id: string; enabled: boolean }[];
+    };
+  };
+  subtitle?: string | null;
+  heroDescription?: string | null;
+  bannerImageUrl?: string | null;
+}
+const { recruitment, subtitle, heroDescription, bannerImageUrl } = Astro.props;
 const IS_CALL_OPEN = recruitment.available;
 // Enabled in the admin panel with a future opening date: count down instead of "Próximamente".
 const opensAt = recruitment.config.opensAt ? Date.parse(recruitment.config.opensAt) : NaN;
@@ -38,7 +55,7 @@ const areas: Area[] = [
 >
   <div class="absolute inset-0 z-0">
     <img
-      src="/convocatoria-hero.webp"
+      src={bannerImageUrl || "/convocatoria-hero.webp"}
       alt="Evento UNICODE"
       class="w-full h-full object-cover"
       loading="eager"
@@ -71,7 +88,7 @@ const areas: Area[] = [
     )}
     
     <p class="text-zinc-400 text-xs md:text-sm font-semibold tracking-widest uppercase mb-6 md:mb-8">
-      {SHOW_AREAS ? recruitment.config.title : "Proceso de Selección UNICODE"}
+      {SHOW_AREAS ? recruitment.config.title : (subtitle || "Proceso de Selección UNICODE")}
     </p>
 
     {IS_CALL_OPEN ? (
@@ -79,8 +96,7 @@ const areas: Area[] = [
         <p
           class="text-zinc-300 text-sm md:text-base max-w-xl mx-auto mb-6 leading-relaxed"
         >
-          Encuentra el área donde puedes aportar a UNICODE. Completa tus datos y responde
-          cuatro preguntas en un video de hasta 3 minutos y medio.
+          {heroDescription || "Encuentra el área donde puedes aportar a UNICODE. Completa tus datos y responde cuatro preguntas en un video de hasta 3 minutos y medio."}
         </p>
         {HAS_CLOSING_COUNTDOWN && (
           <div id="call-closing-countdown" data-closes-at={new Date(closesAt).toISOString()} class:list={["mb-8 w-full max-w-lg mx-auto", { hidden: closesAt - Date.now() > 86_400_000 }]}>

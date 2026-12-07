@@ -187,11 +187,13 @@ Esta sección detalla la arquitectura modular y los patrones implementados para 
 Esta sección detalla la arquitectura modular, integraciones y flujos funcionales del proceso de postulación a UNICODE:
 
 1.  **Componentes Modulares Asociados (`src/components/components-call/`)**:
-    *   `hero-call.astro`: Encabezado visual diseñado para incentivar el registro de candidatos durante el periodo activo.
+    *   `hero-call.astro`: Encabezado visual dinámico que refleja si la convocatoria está Abierta, Próximamente o Cerrada, contador regresivo y banner/descripción configurables desde `recruitment_config`.
+    *   `call-schedule.astro`: Cronograma dinámico con fechas clave (`opensAt`, `closesAt`, `extensionAt`) y etapas (`scheduleStages`) administradas desde el CMS.
+    *   `call-area-requirements.astro`: Grilla responsiva de requisitos, vacantes y perfiles buscados por cada área habilitada (`areaRequirements`).
     *   `why-unicode.astro`: Módulo que destaca las ventajas y beneficios de ser miembro activo del centro.
     *   `register-modal.astro`: Componente crítico e interactivo de diálogo modal (utilizando el elemento nativo `<dialog>`) que encapsula el formulario de postulación del candidato.
 2.  **Sistema de Enrutamiento y Generación**:
-    El flujo de registro reside en la ruta `/call` gestionada por el archivo `src/pages/call.astro`. Su visibilidad depende del estado lógico global configurado en el archivo `src/data/siteConfig.ts` (`CONVOCATORIA_ABIERTA`).
+    El flujo de convocatoria reside en la ruta SSR `/call` (`src/pages/call.astro`), que combina en paralelo `publicConfig()` (disponibilidad y áreas habilitadas) con `getCallPublicConfig()` (`recruitment_config.settings.publicCall`, con fallback seguro vía `src/lib/cms/call-public.ts`) sin alterar las tablas operativas `postulantes`, `recruitment_applications` ni `recruitment-mail-worker.yml`.
 3.  **Flujo de Integración Asíncrona con el Backend**:
     *   **Control de Apertura y Cierre:** Se inyectan controladores en el cliente para interceptar enlaces con el ancla `#postular`. Al hacer clic, se invoca `.showModal()` y se bloquea el desplazamiento del cuerpo de la página (`overflow: hidden`).
     *   **Consumo de la API de Registro:** El envío del formulario se intercepta asíncronamente mediante un evento `submit` en el cliente. Los datos del formulario se envían mediante una petición `POST` al endpoint `/api/apply`.
