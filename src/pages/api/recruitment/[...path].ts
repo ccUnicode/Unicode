@@ -1,6 +1,6 @@
 import { demoApplications, demoVideo } from '../../../lib/recruitment/demo';
 import type { APIRoute } from 'astro';
-import { managesRecruitment, sessionStore, type AdminSession } from '../../../lib/session-store';
+import { canAccessRecruitmentPanel, canEditAllAreaProfiles, managesRecruitment, sessionStore, type AdminSession } from '../../../lib/session-store';
 import { directors, removeDirector, saveDirector } from '../../../lib/admin-access';
 import { verifyVideoTicket } from '../../../lib/video-ticket';
 import { verifyUnsubscribe } from '../../../lib/unsubscribe';
@@ -141,12 +141,20 @@ async function handle(request: Request, rawPath: string | undefined): Promise<Re
       const action = path.slice(1).join('/');
       if (action === 'process-emails' && ['GET', 'POST'].includes(method) && env('CRON_SECRET') && request.headers.get('authorization') === `Bearer ${env('CRON_SECRET')}`) return json(await recruitment.processEmails());
       const session = await admin(request);
-      if (action === 'session' && method === 'GET') return json({ session, managesRecruitment: managesRecruitment(session) });
+      if (action === 'session' && method === 'GET') {
+        return json({
+          session,
+          managesRecruitment: managesRecruitment(session),
+          canEditAllAreaProfiles: canEditAllAreaProfiles(session),
+          canAccessRecruitmentPanel: canAccessRecruitmentPanel(session),
+        });
+      }
       if (session.role === 'demo') {
         // Route before every production read/mutation, including arbitrary application IDs.
         if (method !== 'GET') return json({ error: 'La cuenta de demostración solo permite consultar. No se cambió nada ni se enviaron correos.' }, 403);
         if (action === 'area-evaluation') return json(await recruitment.areaEvaluation());
         if (action === 'config') return json(await recruitment.adminConfig());
+        if (action === 'config-history') return json({ events: [] });
         if (action === 'templates') return json(await recruitment.getTemplates());
         if (action === 'directors') return json({ directors: [] });
         if (action === 'queue') return json({ queue: [{ id: 'demo-email', applicationId: 'dddddddd-dddd-4ddd-8ddd-000000000001', templateKey: 'submitted', status: 'sent', attempts: 1, nextAttemptAt: null, lastError: null, createdAt: '2026-10-01T15:00:00Z', sentAt: '2026-10-01T15:00:00Z' }] });
@@ -173,14 +181,30 @@ async function handle(request: Request, rawPath: string | undefined): Promise<Re
         if (method === 'GET') return json(await recruitment.areaEvaluation());
         if (method === 'PUT') return json(await recruitment.closeAreaEvaluation(await body(request), session.role === 'director' ? session.email : 'administración', session.role === 'director' && session.area !== 'GTH' ? session.area : null));
       }
-      if (!managesRecruitment(session)) throw forbidden();
       const actor = session.role === 'director' ? session.email : 'contraseña de administración';
+      // Any authenticated director can read call config & revision history, and propose or manage area requirements per role.
+      if (action === 'config' && method === 'GET') return json(await recruitment.adminConfig());
+      if (action === 'config-history' && method === 'GET') return json(await recruitment.configHistory());
+      if (path[1] === 'area-profiles' && path[2] && path.length === 3 && method === 'PUT') {
+        const targetArea = path[2].toUpperCase();
+        const payload = await body(request) as Record<string, unknown>;
+        const mode = typeof payload.mode === 'string' ? payload.mode : 'propose';
+        if (!['publish', 'propose', 'approve', 'reject'].includes(mode)) {
+          throw new RecruitmentError('configuration', 'Modo de operación inválido.');
+        }
+        if (mode !== 'propose' && !canEditAllAreaProfiles(session)) throw forbidden();
+        if (mode === 'propose' && !canEditAllAreaProfiles(session) && !(session.role === 'director' && session.area === targetArea)) {
+          throw forbidden();
+        }
+        const expectedRevision = typeof payload.expectedRevision === 'number' ? payload.expectedRevision : null;
+        return json(await recruitment.saveAreaProfile(targetArea, payload, mode as 'publish' | 'propose' | 'approve' | 'reject', actor, expectedRevision));
+      }
+      if (!managesRecruitment(session)) throw forbidden();
       if (action === 'directors' && method === 'GET') return json(await directors());
       if (action === 'directors' && method === 'PUT') return json(await directors(await body(request), actor));
       if (action === 'directors' && method === 'POST') return json(await saveDirector(await body(request), actor));
       if (action === 'directors/remove' && method === 'POST') return json(await removeDirector(await body(request), actor));
-      if (action === 'config' && method === 'GET') return json(await recruitment.adminConfig());
-      if (action === 'config' && ['PUT', 'PATCH'].includes(method)) return json(await recruitment.saveConfig(await body(request)));
+      if (action === 'config' && ['PUT', 'PATCH'].includes(method)) return json(await recruitment.saveConfig(await body(request), actor));
       if (action === 'applications' && method === 'GET') return json(await recruitment.adminApplications());
       if (path[1] === 'applications' && path[2]) {
         const id = recruitment.requireUuid(path[2]);

@@ -1,4 +1,16 @@
-import { AREA_IDS, AREA_NAMES, type ApplicationData, type EmailTemplate, type RecruitmentConfig, type RecruitmentQuestion } from './types';
+import {
+  AREA_IDS,
+  AREA_NAMES,
+  type ApplicationData,
+  type AreaId,
+  type AreaProfile,
+  type EmailTemplate,
+  type RecruitmentApplicationLinks,
+  type RecruitmentConfig,
+  type RecruitmentQuestion,
+  type RecruitmentStage,
+} from './types';
+import { DEFAULT_APPLICATION_LINKS, mergeRecruitmentDefaults } from './area-profiles-defaults';
 
 export class RecruitmentError extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message); }
@@ -100,6 +112,9 @@ export function validateConfig(input: unknown): RecruitmentConfig {
     storageProvider: source.storageProvider === 'drive' || source.storageProvider === 'supabase' ? source.storageProvider : (() => { throw new RecruitmentError('configuration', 'Proveedor de videos inválido.'); })(),
     thresholds: { affinity: thresholds.affinity === null ? null : number(thresholds.affinity, 'umbral de afinidad', 0, 100), written: thresholds.written === null ? null : number(thresholds.written, 'umbral escrito', 0, 100), video: thresholds.video === null ? null : number(thresholds.video, 'umbral de video', 0, 15) },
     questions, videoRubric, revision: number(source.revision, 'versión', 1, Number.MAX_SAFE_INTEGER, true),
+    ...(source.stageDates === undefined ? {} : { stageDates: validateStageDates(source.stageDates) }),
+    ...(source.applicationLinks === undefined ? {} : { applicationLinks: validateApplicationLinks(source.applicationLinks) }),
+    ...(source.areaProfiles === undefined ? {} : { areaProfiles: validateAreaProfilesMap(source.areaProfiles) }),
   };
   if (result.opensAt && result.closesAt && result.opensAt >= result.closesAt) throw new RecruitmentError('configuration', 'El cierre debe ser posterior a la apertura.');
   if (result.extensionAt && (!result.closesAt || result.extensionAt < result.closesAt)) throw new RecruitmentError('configuration', 'La prórroga debe ser igual o posterior al cierre.');
@@ -123,7 +138,135 @@ export function validateTemplates(input: unknown): EmailTemplate[] {
 }
 
 /** Configs saved before an area existed (e.g. FIN) get it appended, enabled, with the default name. */
-export function withAllAreas<T extends { areas: { id: string; name: string; enabled: boolean; quota: number | null }[] }>(config: T): T {
+export function withAllAreas<
+  T extends {
+    areas: { id: string; name: string; enabled: boolean; quota: number | null }[];
+    stageDates?: RecruitmentStage[];
+    applicationLinks?: RecruitmentApplicationLinks;
+    areaProfiles?: Partial<Record<AreaId, AreaProfile>>;
+  }
+>(config: T) {
   const missing = AREA_IDS.filter((id) => !config.areas.some((area) => area.id === id));
-  return missing.length ? { ...config, areas: [...config.areas, ...missing.map((id) => ({ id, name: AREA_NAMES[id], enabled: true, quota: null }))] } : config;
+  const withAreas: T = missing.length
+    ? { ...config, areas: [...config.areas, ...missing.map((id) => ({ id, name: AREA_NAMES[id], enabled: true, quota: null }))] }
+    : config;
+  return mergeRecruitmentDefaults(withAreas);
+}
+
+function optionalHttpUrl(value: unknown, field: string): string | null {
+  if (value === null || value === undefined || value === '') return null;
+  const text = string(value, field, 500, false);
+  try {
+    const parsed = new URL(text);
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      throw new RecruitmentError('configuration', `El enlace ${field} debe iniciar con http:// o https://.`);
+    }
+    return parsed.toString();
+  } catch (error) {
+    if (error instanceof RecruitmentError) throw error;
+    throw new RecruitmentError('configuration', `El enlace ${field} no es una URL válida.`);
+  }
+}
+
+function internalPath(value: unknown, field: string, fallback: string): string {
+  if (value === undefined || value === null || value === '') return fallback;
+  const text = string(value, field, 120, false);
+  if (!text.startsWith('/') || text.startsWith('//')) {
+    throw new RecruitmentError('configuration', `La ruta ${field} debe iniciar con /.`);
+  }
+  return text;
+}
+
+export function validateStageDates(input: unknown): RecruitmentStage[] {
+  if (!Array.isArray(input) || input.length > 12) {
+    throw new RecruitmentError('configuration', 'Configura entre 1 y 12 etapas.');
+  }
+  const seen = new Set<string>();
+  return input.map((item) => {
+    const stage = record(item);
+    const id = string(stage.id, 'ID de etapa', 60, false);
+    if (!/^[a-zA-Z0-9_-]+$/.test(id) || seen.has(id)) {
+      throw new RecruitmentError('configuration', 'Los IDs de etapa son inválidos o están repetidos.');
+    }
+    seen.add(id);
+    const startsAt = stage.startsAt === undefined ? null : date(stage.startsAt, 'inicio de etapa');
+    const endsAt = stage.endsAt === undefined ? null : date(stage.endsAt, 'fin de etapa');
+    if (startsAt && endsAt && startsAt > endsAt) {
+      throw new RecruitmentError('configuration', 'La fecha de cierre de etapa debe ser posterior al inicio.');
+    }
+    return {
+      id,
+      name: string(stage.name, 'nombre de etapa', 120, false),
+      startsAt,
+      endsAt,
+      description: string(stage.description ?? '', 'descripción de etapa', 400, true),
+    };
+  });
+}
+
+export function validateApplicationLinks(input: unknown): RecruitmentApplicationLinks {
+  const links = record(input);
+  return {
+    publicCallPath: internalPath(links.publicCallPath, 'página de convocatoria', DEFAULT_APPLICATION_LINKS.publicCallPath),
+    applicationFormPath: internalPath(links.applicationFormPath, 'formulario de postulación', DEFAULT_APPLICATION_LINKS.applicationFormPath),
+    externalFormUrl: optionalHttpUrl(links.externalFormUrl, 'formulario alternativo'),
+    guideUrl: optionalHttpUrl(links.guideUrl, 'guía del postulante'),
+  };
+}
+
+function validateStringList(input: unknown, field: string, maxItems = 15): string[] {
+  if (!Array.isArray(input)) {
+    throw new RecruitmentError('configuration', `El campo ${field} debe ser una lista.`);
+  }
+  if (input.length > maxItems) {
+    throw new RecruitmentError('configuration', `${field} admite como máximo ${maxItems} elementos.`);
+  }
+  return input
+    .map((item) => string(item, field, 400, true))
+    .filter((item) => item.length > 0);
+}
+
+export function validateAreaProfileInput(input: unknown): {
+  summary: string;
+  whatWeLookFor: string[];
+  weValue: string[];
+  whatYouWin: string[];
+  note: string;
+} {
+  const source = record(input);
+  const summary = string(source.summary ?? '', 'resumen del área', 600, true);
+  const whatWeLookFor = validateStringList(source.whatWeLookFor ?? [], '¿Qué buscamos?');
+  const weValue = validateStringList(source.weValue ?? [], 'Valoramos');
+  const whatYouWin = validateStringList(source.whatYouWin ?? [], '¿Qué ganas?');
+  const note = string(source.note ?? '', 'nota de revisión', 500, true);
+  if (whatWeLookFor.length === 0 && weValue.length === 0 && whatYouWin.length === 0 && !summary) {
+    throw new RecruitmentError('configuration', 'Incluye al menos un requisito o resumen para el área.');
+  }
+  return { summary, whatWeLookFor, weValue, whatYouWin, note };
+}
+
+function validateAreaProfilesMap(input: unknown): Partial<Record<AreaId, AreaProfile>> {
+  const source = record(input);
+  const result: Partial<Record<AreaId, AreaProfile>> = {};
+  for (const areaId of AREA_IDS) {
+    const raw = source[areaId];
+    if (!raw) continue;
+    const item = record(raw);
+    const validated = validateAreaProfileInput(item);
+    const status = item.status === 'pending_review' || item.status === 'draft' || item.status === 'published'
+      ? item.status
+      : 'published';
+    result[areaId] = {
+      areaId,
+      summary: validated.summary,
+      whatWeLookFor: validated.whatWeLookFor,
+      weValue: validated.weValue,
+      whatYouWin: validated.whatYouWin,
+      status,
+      updatedBy: typeof item.updatedBy === 'string' ? item.updatedBy : null,
+      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : null,
+      proposal: item.proposal && typeof item.proposal === 'object' ? (item.proposal as AreaProfile['proposal']) : null,
+    };
+  }
+  return result;
 }

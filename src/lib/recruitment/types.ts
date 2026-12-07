@@ -8,6 +8,48 @@ export type AreaId = typeof AREA_IDS[number];
 export type QuestionCategory = 'motivation' | 'collaboration';
 export interface RecruitmentQuestion { id: string; category: QuestionCategory; text: string; enabled?: boolean }
 export interface RecruitmentArea { id: AreaId; name: string; enabled: boolean; quota: number | null }
+export interface RecruitmentStage {
+  id: string;
+  name: string;
+  startsAt: string | null;
+  endsAt: string | null;
+  description: string;
+}
+export interface RecruitmentApplicationLinks {
+  publicCallPath: string;
+  applicationFormPath: string;
+  externalFormUrl: string | null;
+  guideUrl: string | null;
+}
+export type AreaProfileStatus = 'published' | 'pending_review' | 'draft';
+export interface AreaProfileProposal {
+  summary: string;
+  whatWeLookFor: string[];
+  weValue: string[];
+  whatYouWin: string[];
+  proposedBy: string;
+  proposedAt: string;
+  note: string;
+}
+export interface AreaProfile {
+  areaId: AreaId;
+  summary: string;
+  whatWeLookFor: string[];
+  weValue: string[];
+  whatYouWin: string[];
+  status: AreaProfileStatus;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+  proposal?: AreaProfileProposal | null;
+}
+export interface ConfigRevisionEvent {
+  id: string;
+  actor: string;
+  kind: string;
+  beforeValue: Record<string, unknown> | null;
+  afterValue: Record<string, unknown> | null;
+  createdAt: string;
+}
 export interface VideoRubricCriterion { id: string; label: string; low: string; medium: string; high: string; maxScore: number }
 export interface RecruitmentConfig {
   enabled: boolean; title: string; opensAt: string | null; closesAt: string | null; extensionAt: string | null;
@@ -17,6 +59,9 @@ export interface RecruitmentConfig {
   inactivityHours: number; shortCasePrompt: string; storageProvider: 'drive' | 'supabase';
   thresholds: { affinity: number | null; written: number | null; video: number | null };
   questions: RecruitmentQuestion[]; videoRubric: VideoRubricCriterion[]; revision: number;
+  stageDates?: RecruitmentStage[];
+  applicationLinks?: RecruitmentApplicationLinks;
+  areaProfiles?: Partial<Record<AreaId, AreaProfile>>;
 }
 export interface ApplicationData {
   firstName: string; lastName: string; email: string; phone: string; university: string; faculty: string; career: string; admissionTerm: string;
