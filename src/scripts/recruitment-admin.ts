@@ -3,12 +3,18 @@ let disposeVideo: (() => void) | undefined;
 import { compareApplicationOrder } from '../lib/recruitment-application-order';
 import type {
   ApplicationStatus,
+  AreaId,
+  AreaProfile,
+  ConfigRevisionEvent,
   EmailTemplate,
   QuestionCategory,
   RecruitmentApplication,
   RecruitmentConfig,
+  RecruitmentStage,
 } from "../lib/recruitment/types";
-import { evaluationArea, allowedApplicationTransitions } from "../lib/recruitment/types";
+import type { CmsEventRecord, CmsEventStatus } from "../lib/cms/events-service";
+import { AREA_IDS, AREA_NAMES, evaluationArea, allowedApplicationTransitions } from "../lib/recruitment/types";
+import { DEFAULT_APPLICATION_LINKS, DEFAULT_AREA_PROFILES, DEFAULT_RECRUITMENT_STAGES } from "../lib/recruitment/area-profiles-defaults";
 
 let demoMode = false;
 const apiRoot = "/api/recruitment/admin";
@@ -200,8 +206,21 @@ let allowedTemplateVariables = ["firstName", "lastName", "title", "status", "res
 let loadingApplications = false;
 let detailRequest = 0;
 let lastDetailButton: HTMLButtonElement | null = null;
+let currentSession: { role: string; email?: string; area?: string; name?: string } | null = null;
+let canManageFullCall = false;
+let canEditAllProfiles = false;
+let selectedAreaProfile: AreaId = "ID";
+let stageItems: RecruitmentStage[] = [];
+let configHistoryEvents: ConfigRevisionEvent[] = [];
+let editingProfileState: {
+  summary: string;
+  whatWeLookFor: string[];
+  weValue: string[];
+  whatYouWin: string[];
+} = { summary: "", whatWeLookFor: [], weValue: [], whatYouWin: [] };
 
 const configForm = element<HTMLFormElement>("recruitment-config-form");
+const areaProfileForm = element<HTMLFormElement>("area-profile-form");
 
 function lockForm(form: HTMLFormElement, locked: boolean): void {
   form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>("input, select, textarea, button").forEach((input) => {
@@ -218,8 +237,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${apiRoot}${path}`, { ...options, headers, cache: "no-store" });
   const result = await response.json().catch(() => ({})) as { error?: string };
   if (response.status === 401) { clearSession(); toLogin("expirada"); }
-  // A director outside GTH keeps their session for /admin.
-  if (response.status === 403 && !demoMode) location.replace("/admin?sin_gth=1");
+  if (response.status === 403 && !demoMode && !currentSession) location.replace("/admin?sin_gth=1");
   if (!response.ok) throw new Error(result.error || `No se pudo completar la solicitud (${response.status}).`);
   return result as T;
 }
@@ -258,16 +276,29 @@ element("recruitment-logout").addEventListener("click", async () => {
 });
 
 function switchPanel(panel: string): void {
-  for (const name of ["configuration", "applications", "communications", "access"]) {
-    element(`panel-${name}`).hidden = name !== panel;
+  const allowedPanels = canManageFullCall
+    ? ["configuration", "area-profiles", "archive-history", "applications", "communications", "access"]
+    : ["configuration", "area-profiles", "archive-history"];
+  const target = allowedPanels.includes(panel) ? panel : "area-profiles";
+  for (const name of ["configuration", "area-profiles", "archive-history", "applications", "communications", "access"]) {
+    element(`panel-${name}`).hidden = name !== target;
   }
   document.querySelectorAll<HTMLButtonElement>("[data-panel]").forEach((button) => {
-    if (button.dataset.panel === panel) button.setAttribute("aria-current", "page");
+    if (button.dataset.panel === target) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  if (panel === "applications") void loadApplications();
-  if (panel === "communications") void loadCommunications();
-  if (panel === "access") void loadDirectors();
+  if (target === "area-profiles") {
+    renderAreaProfileTabs();
+    renderAreaProfileEditor();
+    void loadConfigHistory();
+  }
+  if (target === "archive-history") {
+    void loadCmsEvents();
+    void loadAuditEvents();
+  }
+  if (target === "applications" && canManageFullCall) void loadApplications();
+  if (target === "communications" && canManageFullCall) void loadCommunications();
+  if (target === "access" && canManageFullCall) void loadDirectors();
 }
 
 type Director = { email: string; area: string; name: string };
@@ -406,8 +437,156 @@ function renderRecruitmentCountdown(targetIso: string | null): void {
   recruitmentCountdownInterval = window.setInterval(update, 1000);
 }
 
+function computeEffectiveCallStatus(value: RecruitmentConfig): { label: string; tone: string; desc: string } {
+  if (!value.enabled) {
+    return { label: "Cerrada", tone: "status-negative", desc: "La convocatoria está deshabilitada al público. Actívala y guarda los cambios para abrirla." };
+  }
+  const now = Date.now();
+  const opens = value.opensAt ? Date.parse(value.opensAt) : NaN;
+  const closes = (value.extensionAt || value.closesAt) ? Date.parse((value.extensionAt || value.closesAt)!) : NaN;
+  if (!Number.isNaN(opens) && now < opens) {
+    return { label: "Programada (Cerrada hasta apertura)", tone: "status-progress", desc: `Abrirá automáticamente el ${formattedDate(value.opensAt)} (hora Lima).` };
+  }
+  if (!Number.isNaN(closes) && now > closes) {
+    return { label: "Cerrada (Plazo vencido)", tone: "status-negative", desc: `El plazo venció el ${formattedDate(value.extensionAt || value.closesAt)}. Configura una prórroga para reabrir.` };
+  }
+  return { label: "Abierta al público", tone: "status-joined", desc: "El formulario y la página pública /call están recibiendo postulaciones activamente." };
+}
+
+function updateCallStatusAndLinksUI(value: RecruitmentConfig): void {
+  const effective = computeEffectiveCallStatus(value);
+  const pill = element("call-effective-pill");
+  pill.textContent = effective.label;
+  pill.className = `badge status ${effective.tone}`;
+  element("call-effective-desc").textContent = effective.desc;
+
+  const toggleBtn = element<HTMLButtonElement>("quick-toggle-call");
+  toggleBtn.textContent = value.enabled ? "Cerrar convocatoria" : "Abrir convocatoria";
+  toggleBtn.disabled = !canManageFullCall || demoMode;
+
+  const links = value.applicationLinks || DEFAULT_APPLICATION_LINKS;
+  const publicPath = links.publicCallPath || "/call";
+  const formPath = links.applicationFormPath || "/postular";
+  const origin = location.origin;
+  element<HTMLInputElement>("preview-public-call-url").value = `${origin}${publicPath}`;
+  element<HTMLInputElement>("preview-apply-form-url").value = `${origin}${formPath}`;
+  element<HTMLAnchorElement>("open-public-call-url").href = publicPath;
+  element<HTMLAnchorElement>("open-apply-form-url").href = formPath;
+}
+
+function syncStages(): void {
+  stageItems.forEach((stage) => {
+    const nameEl = configForm.elements.namedItem(`stage-name-${stage.id}`) as HTMLInputElement | null;
+    const startsEl = configForm.elements.namedItem(`stage-start-${stage.id}`) as HTMLInputElement | null;
+    const endsEl = configForm.elements.namedItem(`stage-end-${stage.id}`) as HTMLInputElement | null;
+    const descEl = configForm.elements.namedItem(`stage-desc-${stage.id}`) as HTMLInputElement | null;
+    if (nameEl) stage.name = nameEl.value;
+    if (startsEl) stage.startsAt = fromLimaInput(startsEl.value);
+    if (endsEl) stage.endsAt = fromLimaInput(endsEl.value);
+    if (descEl) stage.description = descEl.value;
+  });
+}
+
+function renderStages(): void {
+  const container = element("stage-dates-config");
+  container.replaceChildren();
+  stageItems.forEach((stage, idx) => {
+    const card = node("div", undefined, "stage-card");
+    const head = node("div", undefined, "stage-card-head");
+    head.append(node("strong", `Etapa ${idx + 1}`));
+    if (canManageFullCall && !demoMode) {
+      const removeBtn = node("button", "Quitar etapa", "question-remove");
+      removeBtn.type = "button";
+      removeBtn.addEventListener("click", () => {
+        syncStages();
+        stageItems = stageItems.filter((item) => item.id !== stage.id);
+        renderStages();
+        setDirty("config-save-bar", "config-save-info", true);
+      });
+      head.append(removeBtn);
+    }
+
+    const grid = node("div", undefined, "field-grid");
+    const nameLabel = node("label", "Nombre de etapa");
+    const nameInput = node("input");
+    nameInput.name = `stage-name-${stage.id}`;
+    nameInput.value = stage.name;
+    nameInput.maxLength = 120;
+    nameInput.required = true;
+    nameLabel.append(nameInput);
+
+    const descLabel = node("label", "Descripción breve");
+    const descInput = node("input");
+    descInput.name = `stage-desc-${stage.id}`;
+    descInput.value = stage.description || "";
+    descInput.maxLength = 400;
+    descLabel.append(descInput);
+
+    const startLabel = node("label", "Inicio");
+    const startInput = node("input");
+    startInput.type = "datetime-local";
+    startInput.name = `stage-start-${stage.id}`;
+    startInput.value = limaDateInput(stage.startsAt);
+    startLabel.append(startInput);
+
+    const endLabel = node("label", "Cierre");
+    const endInput = node("input");
+    endInput.type = "datetime-local";
+    endInput.name = `stage-end-${stage.id}`;
+    endInput.value = limaDateInput(stage.endsAt);
+    endLabel.append(endInput);
+
+    grid.append(nameLabel, descLabel, startLabel, endLabel);
+    card.append(head, grid);
+    container.append(card);
+  });
+  if (!canManageFullCall || demoMode) {
+    lockForm(configForm, true);
+  }
+}
+
+element("add-stage-btn").addEventListener("click", () => {
+  if (!canManageFullCall || demoMode) return;
+  syncStages();
+  stageItems.push({
+    id: `stage-${Date.now().toString(36)}`,
+    name: `Etapa ${stageItems.length + 1}`,
+    startsAt: null,
+    endsAt: null,
+    description: "",
+  });
+  renderStages();
+  setDirty("config-save-bar", "config-save-info", true);
+});
+
+element("quick-toggle-call").addEventListener("click", () => {
+  if (!canManageFullCall || demoMode || !config) return;
+  const checkbox = field("enabled") as HTMLInputElement;
+  checkbox.checked = !checkbox.checked;
+  updateCallStatusAndLinksUI({ ...config, enabled: checkbox.checked });
+  setDirty("config-save-bar", "config-save-info", true);
+});
+
+document.querySelectorAll<HTMLButtonElement>(".copy-link-btn").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const targetId = btn.dataset.copyTarget;
+    if (!targetId) return;
+    const input = element<HTMLInputElement>(targetId);
+    input.select();
+    await navigator.clipboard?.writeText(input.value).catch(() => undefined);
+    const original = btn.textContent;
+    btn.textContent = "Copiado";
+    setTimeout(() => { btn.textContent = original; }, 1500);
+  });
+});
+
 function renderConfig(value: RecruitmentConfig): void {
   field("title").value = value.title;
+  const links = value.applicationLinks || DEFAULT_APPLICATION_LINKS;
+  field("publicCallPath").value = links.publicCallPath || "/call";
+  field("applicationFormPath").value = links.applicationFormPath || "/postular";
+  field("externalFormUrl").value = links.externalFormUrl || "";
+  field("guideUrl").value = links.guideUrl || "";
   for (const dateName of ["opensAt", "closesAt", "extensionAt"] as const) field(dateName).value = limaDateInput(value[dateName]);
   field("inactivityHours").value = String(value.inactivityHours);
   field("preparationSeconds").value = String(value.preparationSeconds);
@@ -419,7 +598,11 @@ function renderConfig(value: RecruitmentConfig): void {
   field("thresholdVideo").value = value.thresholds.video === null ? "" : String(value.thresholds.video);
   element("config-state").textContent = value.enabled ? "Habilitada según plazo" : "Cerrada";
   element("config-save-info").textContent = `Configuración guardada · versión ${value.revision}`;
+  updateCallStatusAndLinksUI(value);
   renderRecruitmentCountdown(value.extensionAt || value.closesAt);
+
+  stageItems = (value.stageDates && value.stageDates.length ? value.stageDates : DEFAULT_RECRUITMENT_STAGES).map((s) => ({ ...s }));
+  renderStages();
 
   const areas = element("area-config");
   areas.replaceChildren();
@@ -578,7 +761,13 @@ async function loadConfig(): Promise<void> {
   renderConfig(config);
   renderReadiness(response.readiness);
   renderPreview(response.previewEnabled === true);
-  lockForm(configForm, demoMode);
+  renderAreaProfileTabs();
+  renderAreaProfileEditor();
+  const readOnly = demoMode || !canManageFullCall;
+  lockForm(configForm, readOnly);
+  element("config-readonly-banner").hidden = canManageFullCall || demoMode;
+  element("config-save-bar").hidden = readOnly;
+  element("add-stage-btn").hidden = readOnly;
 }
 
 function renderReadiness(readiness?: Readiness): void {
@@ -607,7 +796,8 @@ window.addEventListener("beforeunload", (event) => { if (document.querySelector(
 
 configForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!config || !configForm.reportValidity()) return;
+  if (!config || !canManageFullCall || !configForm.reportValidity()) return;
+  syncStages();
   const updated: RecruitmentConfig = {
     ...config,
     title: field("title").value.trim(),
@@ -625,6 +815,17 @@ configForm.addEventListener("submit", async (event) => {
     maxVideoSeconds: 210,
     questionsPerCategory: 2,
     thresholds: { affinity: optionalNumber("thresholdAffinity"), written: optionalNumber("thresholdWritten"), video: optionalNumber("thresholdVideo") },
+    applicationLinks: {
+      publicCallPath: field("publicCallPath").value.trim() || "/call",
+      applicationFormPath: field("applicationFormPath").value.trim() || "/postular",
+      externalFormUrl: field("externalFormUrl").value.trim() || null,
+      guideUrl: field("guideUrl").value.trim() || null,
+    },
+    stageDates: stageItems.map((stage) => ({
+      ...stage,
+      name: stage.name.trim(),
+      description: stage.description.trim(),
+    })),
     areas: config.areas.map((area) => ({
       ...area,
       enabled: (field(`area-enabled-${area.id}`) as HTMLInputElement).checked,
@@ -665,6 +866,7 @@ configForm.addEventListener("submit", async (event) => {
     setDirty("config-save-bar", "config-save-info", false, `Configuración guardada · versión ${config.revision}`);
     showMessage("Configuración guardada. Las preguntas ya asignadas conservan su texto original.");
     void loadApplications();
+    void loadConfigHistory();
   } catch (error) {
     showMessage(messageOf(error), true);
   } finally {
@@ -1238,21 +1440,789 @@ element("purge-tests").addEventListener("click", async () => {
   } catch (error) { showMessage(messageOf(error), true); }
 });
 
+// ============================================================================
+// Editor de Perfiles por Área y Propuestas (CMS-16)
+// ============================================================================
+
+type ProfileListKey = "whatWeLookFor" | "weValue" | "whatYouWin";
+
+function getAreaProfile(areaId: AreaId): AreaProfile {
+  return config?.areaProfiles?.[areaId] || DEFAULT_AREA_PROFILES[areaId];
+}
+
+function canEditSelectedArea(): { mode: "publish" | "propose" | "readonly"; label: string } {
+  if (demoMode) return { mode: "readonly", label: "Solo lectura (Demo)" };
+  if (canEditAllProfiles) return { mode: "publish", label: "Edición directa (GTH / DCC / Admin)" };
+  if (currentSession?.role === "director" && currentSession.area === selectedAreaProfile) {
+    return { mode: "propose", label: `Propuesta de área (${selectedAreaProfile})` };
+  }
+  return { mode: "readonly", label: "Solo lectura" };
+}
+
+function renderAreaProfileTabs(): void {
+  const container = element("area-profile-tabs");
+  container.replaceChildren();
+  let pendingCount = 0;
+
+  for (const areaId of AREA_IDS) {
+    const profile = getAreaProfile(areaId);
+    const hasPending = profile.status === "pending_review" && Boolean(profile.proposal);
+    if (hasPending) pendingCount++;
+
+    const tab = node("button", undefined, "area-profile-tab");
+    tab.type = "button";
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(areaId === selectedAreaProfile));
+    tab.append(node("span", `${areaId} · ${AREA_NAMES[areaId] || areaId}`));
+    if (hasPending) {
+      const dot = node("span", undefined, "pending-dot");
+      dot.title = "Propuesta pendiente de revisión";
+      tab.append(dot);
+    }
+    tab.addEventListener("click", () => {
+      selectedAreaProfile = areaId;
+      renderAreaProfileTabs();
+      renderAreaProfileEditor();
+      setDirty("area-profile-save-bar", "area-profile-save-info", false, "Sin cambios pendientes en esta área.");
+    });
+    container.append(tab);
+  }
+
+  const badge = element("pending-profiles-badge");
+  badge.textContent = String(pendingCount);
+  badge.hidden = pendingCount === 0;
+}
+
+function syncProfileListFromDOM(key: ProfileListKey): void {
+  const container = element(`list-${key}`);
+  const values: string[] = [];
+  container.querySelectorAll<HTMLTextAreaElement>("textarea").forEach((ta) => {
+    values.push(ta.value);
+  });
+  editingProfileState[key] = values;
+}
+
+function renderProfileList(key: ProfileListKey, editable: boolean): void {
+  const container = element(`list-${key}`);
+  container.replaceChildren();
+  const items = editingProfileState[key];
+
+  if (items.length === 0) {
+    container.append(node("p", "Sin elementos registrados aún.", "muted"));
+    return;
+  }
+
+  items.forEach((textValue, index) => {
+    const row = node("div", undefined, "profile-item-row");
+    const textarea = node("textarea");
+    textarea.rows = 2;
+    textarea.maxLength = 400;
+    textarea.value = textValue;
+    textarea.disabled = !editable;
+    textarea.placeholder = "Describe el requisito o beneficio...";
+    textarea.setAttribute("aria-label", `${key} elemento ${index + 1}`);
+    textarea.addEventListener("input", () => {
+      editingProfileState[key][index] = textarea.value;
+      setDirty("area-profile-save-bar", "area-profile-save-info", true);
+    });
+
+    const removeBtn = node("button", "Quitar", "question-remove");
+    removeBtn.type = "button";
+    removeBtn.disabled = !editable;
+    removeBtn.addEventListener("click", () => {
+      syncProfileListFromDOM(key);
+      editingProfileState[key].splice(index, 1);
+      renderProfileList(key, editable);
+      setDirty("area-profile-save-bar", "area-profile-save-info", true);
+    });
+
+    row.append(textarea, removeBtn);
+    container.append(row);
+  });
+}
+
+function renderProposalBanner(profile: AreaProfile): void {
+  const banner = element("area-proposal-banner");
+  const proposal = profile.proposal;
+  if (!proposal || profile.status !== "pending_review") {
+    banner.hidden = true;
+    return;
+  }
+  banner.hidden = false;
+  element("proposal-meta").textContent = `Propuesto por ${proposal.proposedBy} el ${formattedDate(proposal.proposedAt)}`;
+  const noteDisplay = element("proposal-note-display");
+  noteDisplay.textContent = proposal.note ? `Nota de propuesta: "${proposal.note}"` : "Sin nota adicional.";
+
+  const previewGrid = node("div", undefined, "proposal-preview-grid");
+  const columns: [string, string[]][] = [
+    ["¿Qué buscamos?", proposal.whatWeLookFor],
+    ["Valoramos", proposal.weValue],
+    ["¿Qué ganas?", proposal.whatYouWin],
+  ];
+  for (const [heading, items] of columns) {
+    const col = node("div", undefined, "proposal-preview-col");
+    col.append(node("h4", heading));
+    const ul = node("ul");
+    if (items.length === 0) {
+      ul.append(node("li", "Sin cambios / vacío", "muted"));
+    } else {
+      items.forEach((item) => ul.append(node("li", item)));
+    }
+    col.append(ul);
+    previewGrid.append(col);
+  }
+  element("proposal-preview-grid").replaceChildren(...Array.from(previewGrid.children));
+
+  const canReview = canEditAllProfiles && !demoMode;
+  element("proposal-review-actions").hidden = !canReview;
+}
+
+function renderAreaProfileEditor(): void {
+  const profile = getAreaProfile(selectedAreaProfile);
+  const access = canEditSelectedArea();
+  const editable = access.mode !== "readonly";
+
+  const roleBanner = element("area-profiles-role-banner");
+  roleBanner.hidden = false;
+  if (canEditAllProfiles) {
+    roleBanner.textContent = "Permiso total (GTH / DCC / Admin): puedes editar y publicar requisitos de cualquier área en 1 paso, y aprobar o rechazar propuestas.";
+  } else if (currentSession?.role === "director") {
+    roleBanner.textContent = `Director de Área (${currentSession.area}): puedes consultar todas las áreas y enviar propuestas de requisitos para tu área (${currentSession.area}) hacia revisión.`;
+  } else {
+    roleBanner.hidden = true;
+  }
+
+  element("area-profile-heading").textContent = `${AREA_NAMES[selectedAreaProfile] || selectedAreaProfile} (${selectedAreaProfile})`;
+  element("area-profile-updated-meta").textContent = profile.updatedBy
+    ? `Última publicación por ${profile.updatedBy} · ${formattedDate(profile.updatedAt)}`
+    : "Perfil base institucional cargado.";
+
+  const statusBadge = element("span");
+  const statusMap = {
+    published: { text: "Publicado", cls: "badge status status-joined" },
+    pending_review: { text: "Propuesta en revisión", cls: "badge status status-progress" },
+    draft: { text: "Borrador", cls: "badge status status-inactive" },
+  };
+  const st = statusMap[profile.status] || statusMap.published;
+  const badgeEl = element("area-profile-status-badge");
+  badgeEl.textContent = st.text;
+  badgeEl.className = st.cls;
+  void statusBadge;
+
+  element("area-profile-permission-tag").textContent = access.label;
+
+  renderProposalBanner(profile);
+
+  // If director is viewing their own pending proposal, pre-populate from proposal so they can refine it;
+  // otherwise show published profile values.
+  const source = access.mode === "propose" && profile.proposal && profile.status === "pending_review"
+    ? profile.proposal
+    : profile;
+
+  editingProfileState = {
+    summary: source.summary || "",
+    whatWeLookFor: [...(source.whatWeLookFor || [])],
+    weValue: [...(source.weValue || [])],
+    whatYouWin: [...(source.whatYouWin || [])],
+  };
+
+  const summaryField = areaProfileForm.elements.namedItem("profileSummary") as HTMLTextAreaElement;
+  const noteField = areaProfileForm.elements.namedItem("profileNote") as HTMLInputElement;
+  summaryField.value = editingProfileState.summary;
+  summaryField.disabled = !editable;
+  noteField.value = "";
+  noteField.disabled = !editable;
+  element("area-profile-note-field").hidden = !editable;
+
+  renderProfileList("whatWeLookFor", editable);
+  renderProfileList("weValue", editable);
+  renderProfileList("whatYouWin", editable);
+
+  document.querySelectorAll<HTMLButtonElement>(".add-profile-item-btn").forEach((btn) => {
+    btn.hidden = !editable;
+  });
+
+  const saveBar = element("area-profile-save-bar");
+  saveBar.hidden = !editable;
+  const saveBtn = element<HTMLButtonElement>("save-area-profile-btn");
+  saveBtn.textContent = access.mode === "publish" ? "Publicar requisitos del área" : "Enviar propuesta a revisión";
+}
+
+document.querySelectorAll<HTMLButtonElement>(".add-profile-item-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const key = btn.dataset.listKey as ProfileListKey | undefined;
+    if (!key) return;
+    const access = canEditSelectedArea();
+    if (access.mode === "readonly") return;
+    syncProfileListFromDOM(key);
+    editingProfileState[key].push("");
+    renderProfileList(key, true);
+    const inputs = element(`list-${key}`).querySelectorAll<HTMLTextAreaElement>("textarea");
+    inputs[inputs.length - 1]?.focus();
+    setDirty("area-profile-save-bar", "area-profile-save-info", true);
+  });
+});
+
+(areaProfileForm.elements.namedItem("profileSummary") as HTMLTextAreaElement).addEventListener("input", () => {
+  setDirty("area-profile-save-bar", "area-profile-save-info", true);
+});
+
+areaProfileForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!config) return;
+  const access = canEditSelectedArea();
+  if (access.mode === "readonly") return;
+
+  syncProfileListFromDOM("whatWeLookFor");
+  syncProfileListFromDOM("weValue");
+  syncProfileListFromDOM("whatYouWin");
+
+  const summary = (areaProfileForm.elements.namedItem("profileSummary") as HTMLTextAreaElement).value.trim();
+  const note = (areaProfileForm.elements.namedItem("profileNote") as HTMLInputElement).value.trim();
+  const payload = {
+    mode: access.mode,
+    expectedRevision: config.revision,
+    summary,
+    whatWeLookFor: editingProfileState.whatWeLookFor.map((s) => s.trim()).filter(Boolean),
+    weValue: editingProfileState.weValue.map((s) => s.trim()).filter(Boolean),
+    whatYouWin: editingProfileState.whatYouWin.map((s) => s.trim()).filter(Boolean),
+    note,
+  };
+
+  lockForm(areaProfileForm, true);
+  try {
+    const res = await request<{ config: RecruitmentConfig }>(`/area-profiles/${selectedAreaProfile}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    config = res.config;
+    renderConfig(config);
+    renderAreaProfileTabs();
+    renderAreaProfileEditor();
+    setDirty(
+      "area-profile-save-bar",
+      "area-profile-save-info",
+      false,
+      access.mode === "publish" ? "Requisitos publicados correctamente." : "Propuesta enviada a revisión."
+    );
+    showMessage(
+      access.mode === "publish"
+        ? `Requisitos de ${AREA_NAMES[selectedAreaProfile]} publicados en recruitment_config.`
+        : `Propuesta de ${AREA_NAMES[selectedAreaProfile]} enviada para revisión de GTH / DCC.`
+    );
+    void loadConfigHistory();
+  } catch (error) {
+    showMessage(messageOf(error), true);
+  } finally {
+    lockForm(areaProfileForm, false);
+    renderAreaProfileEditor();
+  }
+});
+
+element("proposal-load-btn").addEventListener("click", () => {
+  const profile = getAreaProfile(selectedAreaProfile);
+  if (!profile.proposal) return;
+  editingProfileState = {
+    summary: profile.proposal.summary || "",
+    whatWeLookFor: [...profile.proposal.whatWeLookFor],
+    weValue: [...profile.proposal.weValue],
+    whatYouWin: [...profile.proposal.whatYouWin],
+  };
+  (areaProfileForm.elements.namedItem("profileSummary") as HTMLTextAreaElement).value = editingProfileState.summary;
+  renderProfileList("whatWeLookFor", true);
+  renderProfileList("weValue", true);
+  renderProfileList("whatYouWin", true);
+  setDirty("area-profile-save-bar", "area-profile-save-info", true);
+  showMessage("Propuesta cargada en el editor para ajustes antes de publicar.");
+});
+
+element("proposal-approve-btn").addEventListener("click", async () => {
+  if (!config || !canEditAllProfiles || demoMode) return;
+  const profile = getAreaProfile(selectedAreaProfile);
+  if (!profile.proposal) return;
+  const btn = element<HTMLButtonElement>("proposal-approve-btn");
+  btn.disabled = true;
+  try {
+    const res = await request<{ config: RecruitmentConfig }>(`/area-profiles/${selectedAreaProfile}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        mode: "approve",
+        expectedRevision: config.revision,
+        summary: profile.proposal.summary,
+        whatWeLookFor: profile.proposal.whatWeLookFor,
+        weValue: profile.proposal.weValue,
+        whatYouWin: profile.proposal.whatYouWin,
+        note: `Aprobación de propuesta de ${profile.proposal.proposedBy}`,
+      }),
+    });
+    config = res.config;
+    renderConfig(config);
+    renderAreaProfileTabs();
+    renderAreaProfileEditor();
+    showMessage(`Propuesta de ${AREA_NAMES[selectedAreaProfile]} aprobada y publicada.`);
+    void loadConfigHistory();
+  } catch (error) {
+    showMessage(messageOf(error), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+element("proposal-reject-btn").addEventListener("click", async () => {
+  if (!config || !canEditAllProfiles || demoMode) return;
+  const reason = prompt("Indica el motivo del rechazo o corrección solicitada (opcional):") ?? "";
+  const btn = element<HTMLButtonElement>("proposal-reject-btn");
+  btn.disabled = true;
+  try {
+    const res = await request<{ config: RecruitmentConfig }>(`/area-profiles/${selectedAreaProfile}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        mode: "reject",
+        expectedRevision: config.revision,
+        note: reason.trim(),
+      }),
+    });
+    config = res.config;
+    renderConfig(config);
+    renderAreaProfileTabs();
+    renderAreaProfileEditor();
+    showMessage(`Propuesta de ${AREA_NAMES[selectedAreaProfile]} rechazada.`);
+    void loadConfigHistory();
+  } catch (error) {
+    showMessage(messageOf(error), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ============================================================================
+// Historial de Revisiones (recruitment_config_events)
+// ============================================================================
+
+function describeRevisionEvent(event: ConfigRevisionEvent): { badge: string; summary: string } {
+  const after = event.afterValue || {};
+  const before = event.beforeValue || {};
+  if (event.kind === "area_profile") {
+    const area = String(after.area || "");
+    const mode = String(after.mode || "publish");
+    const note = typeof after.note === "string" && after.note ? ` · "${after.note}"` : "";
+    return {
+      badge: mode === "approve" ? "Propuesta aprobada" : "Requisitos publicados",
+      summary: `${AREA_NAMES[area] || area} (${area})${note}`,
+    };
+  }
+  if (event.kind === "area_profile_proposal") {
+    const area = String(after.area || "");
+    const mode = String(after.mode || "propose");
+    const note = typeof after.note === "string" && after.note ? ` · "${after.note}"` : "";
+    return {
+      badge: mode === "reject" ? "Propuesta rechazada" : "Propuesta de área",
+      summary: `${AREA_NAMES[area] || area} (${area})${note}`,
+    };
+  }
+  if (event.kind === "area_evaluation") {
+    const area = String(after.area || "");
+    const closed = Boolean(after.closed);
+    return {
+      badge: "Cierre de evaluación",
+      summary: `${area}: ${closed ? "Cerrada recepción de 2.ª opción" : "Reabierta"}`,
+    };
+  }
+  if (event.kind === "templates") {
+    const count = Array.isArray(after) ? after.length : "varias";
+    return { badge: "Plantillas", summary: `Actualización de ${count} plantillas de correo.` };
+  }
+  if (event.kind === "directors") {
+    const count = Array.isArray(after) ? after.length : 0;
+    return { badge: "Directores", summary: `Lista de directores actualizada (${count} registros).` };
+  }
+  if (event.kind === "preview") {
+    return {
+      badge: "Enlace de prueba",
+      summary: after.enabled ? "Se generó un enlace de prueba activo." : "Se desactivó el enlace de prueba.",
+    };
+  }
+  // configuration
+  const diffs: string[] = [];
+  if (before.enabled !== after.enabled) {
+    diffs.push(`estado ${after.enabled ? "Abierta" : "Cerrada"}`);
+  }
+  if (before.title !== after.title && typeof after.title === "string") {
+    diffs.push(`título "${after.title}"`);
+  }
+  if (before.opensAt !== after.opensAt || before.closesAt !== after.closesAt || before.extensionAt !== after.extensionAt) {
+    diffs.push("fechas de convocatoria");
+  }
+  if (JSON.stringify(before.stageDates) !== JSON.stringify(after.stageDates)) {
+    diffs.push("etapas del proceso");
+  }
+  if (JSON.stringify(before.applicationLinks) !== JSON.stringify(after.applicationLinks)) {
+    diffs.push("enlaces de postulación");
+  }
+  if (JSON.stringify(before.areas) !== JSON.stringify(after.areas)) {
+    diffs.push("áreas / cupos");
+  }
+  return {
+    badge: "Configuración general",
+    summary: diffs.length ? `Actualizado: ${diffs.join(", ")}.` : "Parámetros de convocatoria actualizados.",
+  };
+}
+
+function renderConfigHistory(): void {
+  const list = element("config-history-list");
+  const filter = element<HTMLSelectElement>("history-filter").value;
+  const filtered = configHistoryEvents.filter((ev) => {
+    if (filter === "profiles") return ev.kind === "area_profile" || ev.kind === "area_profile_proposal";
+    if (filter === "configuration") return ev.kind === "configuration" || ev.kind === "area_evaluation";
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    list.replaceChildren(node("li", "No hay revisiones registradas para este filtro.", "muted"));
+    return;
+  }
+
+  list.replaceChildren(
+    ...filtered.map((ev) => {
+      const item = node("li", undefined, "history-entry");
+      const head = node("div", undefined, "history-entry-head");
+      const desc = describeRevisionEvent(ev);
+      head.append(
+        node("span", desc.badge, "badge"),
+        node("strong", ev.actor || "sistema"),
+        node("span", formattedDate(ev.createdAt), "muted")
+      );
+      item.append(head, node("p", desc.summary, "history-summary"));
+      return item;
+    })
+  );
+}
+
+async function loadConfigHistory(): Promise<void> {
+  try {
+    const res = await request<{ events: ConfigRevisionEvent[] }>("/config-history");
+    configHistoryEvents = res.events || [];
+    renderConfigHistory();
+  } catch (error) {
+    element("config-history-list").replaceChildren(node("li", messageOf(error), "muted"));
+  }
+}
+
+element("history-filter").addEventListener("change", renderConfigHistory);
+element("refresh-history-btn").addEventListener("click", () => { void loadConfigHistory(); });
+
+element("history-filter").addEventListener("change", renderConfigHistory);
+element("refresh-history-btn").addEventListener("click", () => { void loadConfigHistory(); });
+
+// ============================================================================
+// Archivo de Eventos Pasados (cms_events) y Auditoría recruitment_config_events (CMS-20)
+// ============================================================================
+
+let cmsEventsCache: CmsEventRecord[] = [];
+let auditEventsCache: ConfigRevisionEvent[] = [];
+
+const eventCreateForm = element<HTMLFormElement>("cms-event-create-form");
+const eventAreaSelect = eventCreateForm.elements.namedItem("eventArea") as HTMLSelectElement;
+const eventFilterAreaSelect = element<HTMLSelectElement>("cms-events-filter-area");
+for (const [id, label] of directorAreas) {
+  eventAreaSelect.add(new Option(`${id} · ${label}`, id));
+  eventFilterAreaSelect.add(new Option(`${id} · ${label}`, id));
+}
+
+async function cmsEventsRequest<T>(path = "", options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  if (options.body) headers.set("Content-Type", "application/json");
+  const response = await fetch(`/api/cms/events${path}`, { ...options, headers, cache: "no-store" });
+  const result = await response.json().catch(() => ({})) as { error?: string };
+  if (response.status === 401) { clearSession(); toLogin("expirada"); }
+  if (!response.ok) throw new Error(result.error || `Error en eventos CMS (${response.status}).`);
+  return result as T;
+}
+
+function cmsEventStatusBadge(status: CmsEventStatus): HTMLElement {
+  const map: Record<CmsEventStatus, { label: string; cls: string }> = {
+    published: { label: "Publicado", cls: "badge status status-joined" },
+    pending_review: { label: "En revisión", cls: "badge status status-progress" },
+    draft: { label: "Borrador", cls: "badge status status-inactive" },
+    archived: { label: "Archivado", cls: "badge status status-negative" },
+  };
+  const info = map[status] || map.draft;
+  return node("span", info.label, info.cls);
+}
+
+function canMutateCmsEvent(event: CmsEventRecord): boolean {
+  if (demoMode) return false;
+  if (canEditAllProfiles) return true;
+  return currentSession?.role === "director" && currentSession.area === event.area;
+}
+
+function renderCmsEvents(): void {
+  const list = element("cms-events-list");
+  const counters = element("cms-events-counters");
+  const statusFilterVal = element<HTMLSelectElement>("cms-events-filter-status").value;
+  const areaFilterVal = element<HTMLSelectElement>("cms-events-filter-area").value;
+  const searchVal = element<HTMLInputElement>("cms-events-search").value.trim().toLowerCase();
+
+  const totalCount = cmsEventsCache.length;
+  const archivedCount = cmsEventsCache.filter((ev) => ev.status === "archived").length;
+  const activeCount = totalCount - archivedCount;
+  counters.replaceChildren(
+    node("span", `Total: ${totalCount}`, "badge"),
+    node("span", `Activos: ${activeCount}`, "badge status status-joined"),
+    node("span", `Archivados: ${archivedCount}`, "badge status status-inactive")
+  );
+
+  const filtered = cmsEventsCache.filter((ev) => {
+    if (statusFilterVal === "active" && ev.status === "archived") return false;
+    if (statusFilterVal !== "all" && statusFilterVal !== "active" && ev.status !== statusFilterVal) return false;
+    if (areaFilterVal !== "ALL" && ev.area !== areaFilterVal) return false;
+    if (searchVal) {
+      const hay = `${ev.title} ${ev.location} ${ev.description} ${ev.area}`.toLowerCase();
+      if (!hay.includes(searchVal)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    list.replaceChildren(node("p", "No hay eventos registrados que coincidan con los filtros seleccionados.", "muted"));
+    return;
+  }
+
+  list.replaceChildren(
+    ...filtered.map((ev) => {
+      const card = node("article", undefined, `app-card ${ev.status === "archived" ? "tone-inactive" : "tone-joined"}`);
+      const info = node("div", undefined, "app-card-info");
+      info.append(node("h3", ev.title));
+
+      const meta = node("div", undefined, "app-meta");
+      meta.append(
+        cmsEventStatusBadge(ev.status),
+        node("span", `${ev.area} · ${AREA_NAMES[ev.area] || ev.area}`, "badge"),
+        node("span", ev.eventDate ? formattedDate(ev.eventDate) : "Sin fecha programada", "badge")
+      );
+      if (ev.location) meta.append(node("span", ev.location, "badge"));
+      info.append(meta);
+
+      if (ev.description) {
+        info.append(node("p", ev.description, "muted"));
+      }
+
+      if (ev.status === "archived") {
+        const archiveMeta = node("div", undefined, "archive-meta-box");
+        archiveMeta.append(
+          node("span", `Archivado el ${formattedDate(ev.archivedAt)} por ${ev.archivedBy || "administración"}`),
+          node("span", `Estado previo preservado: ${ev.previousStatus || "published"}`),
+          ...(ev.archiveReason ? [node("span", `Motivo: ${ev.archiveReason}`)] : [])
+        );
+        info.append(archiveMeta);
+      }
+
+      const actions = node("div", undefined, "button-row");
+      const canMutate = canMutateCmsEvent(ev);
+
+      if (ev.status !== "archived") {
+        const archiveBtn = node("button", "Archivar evento", "secondary");
+        archiveBtn.type = "button";
+        archiveBtn.disabled = !canMutate;
+        archiveBtn.addEventListener("click", async () => {
+          const reason = prompt(`¿Archivar "${ev.title}"? Sus datos se conservarán intactos.\nMotivo (opcional):`, "Evento concluido");
+          if (reason === null) return;
+          archiveBtn.disabled = true;
+          try {
+            await cmsEventsRequest(`/${ev.id}/archive`, {
+              method: "POST",
+              body: JSON.stringify({ reason }),
+            });
+            showMessage(`Evento "${ev.title}" archivado sin pérdida de registros.`);
+            await loadCmsEvents();
+          } catch (error) {
+            showMessage(messageOf(error), true);
+            archiveBtn.disabled = false;
+          }
+        });
+        actions.append(archiveBtn);
+      } else {
+        const restoreBtn = node("button", "Restaurar evento", "primary");
+        restoreBtn.type = "button";
+        restoreBtn.disabled = !canMutate;
+        restoreBtn.addEventListener("click", async () => {
+          restoreBtn.disabled = true;
+          try {
+            await cmsEventsRequest(`/${ev.id}/restore`, {
+              method: "POST",
+              body: JSON.stringify({}),
+            });
+            showMessage(`Evento "${ev.title}" restaurado correctamente.`);
+            await loadCmsEvents();
+          } catch (error) {
+            showMessage(messageOf(error), true);
+            restoreBtn.disabled = false;
+          }
+        });
+        actions.append(restoreBtn);
+      }
+
+      card.append(info, actions);
+      return card;
+    })
+  );
+}
+
+async function loadCmsEvents(): Promise<void> {
+  try {
+    const res = await cmsEventsRequest<{ events: CmsEventRecord[] }>();
+    cmsEventsCache = res.events || [];
+    renderCmsEvents();
+  } catch (error) {
+    element("cms-events-list").replaceChildren(node("p", messageOf(error), "muted"));
+  }
+}
+
+function renderAuditEvents(): void {
+  const list = element("audit-events-list");
+  const kindVal = element<HTMLSelectElement>("audit-filter-kind").value;
+  const searchVal = element<HTMLInputElement>("audit-search").value.trim().toLowerCase();
+
+  const filtered = auditEventsCache.filter((ev) => {
+    if (kindVal !== "all" && ev.kind !== kindVal) return false;
+    if (searchVal) {
+      const desc = describeRevisionEvent(ev);
+      const hay = `${ev.actor} ${ev.kind} ${desc.badge} ${desc.summary}`.toLowerCase();
+      if (!hay.includes(searchVal)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    list.replaceChildren(node("li", "No hay eventos en recruitment_config_events para este filtro.", "muted"));
+    return;
+  }
+
+  list.replaceChildren(
+    ...filtered.map((ev) => {
+      const item = node("li", undefined, "history-entry");
+      const head = node("div", undefined, "history-entry-head");
+      const desc = describeRevisionEvent(ev);
+      head.append(
+        node("span", desc.badge, "badge"),
+        node("strong", ev.actor || "sistema"),
+        node("span", formattedDate(ev.createdAt), "muted"),
+        node("span", ev.kind, "area-code")
+      );
+      item.append(head, node("p", desc.summary, "history-summary"));
+
+      const details = node("details", undefined, "audit-json-details");
+      const summary = node("summary", "Ver payload JSON (antes / después)");
+      const pre = node("pre", JSON.stringify({ before: ev.beforeValue, after: ev.afterValue }, null, 2), "audit-json-pre");
+      details.append(summary, pre);
+      item.append(details);
+      return item;
+    })
+  );
+}
+
+async function loadAuditEvents(): Promise<void> {
+  try {
+    const res = await request<{ events: ConfigRevisionEvent[] }>("/config-history?limit=100");
+    auditEventsCache = res.events || [];
+    renderAuditEvents();
+  } catch (error) {
+    element("audit-events-list").replaceChildren(node("li", messageOf(error), "muted"));
+  }
+}
+
+element("toggle-event-create-btn").addEventListener("click", () => {
+  eventCreateForm.hidden = !eventCreateForm.hidden;
+  if (!eventCreateForm.hidden && currentSession?.role === "director" && currentSession.area) {
+    eventAreaSelect.value = currentSession.area;
+  }
+});
+
+element("cancel-event-create-btn").addEventListener("click", () => {
+  eventCreateForm.hidden = true;
+  eventCreateForm.reset();
+});
+
+eventCreateForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!eventCreateForm.reportValidity()) return;
+  const val = (name: string) => (eventCreateForm.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value;
+  lockForm(eventCreateForm, true);
+  try {
+    await cmsEventsRequest("", {
+      method: "POST",
+      body: JSON.stringify({
+        title: val("eventTitle").trim(),
+        area: val("eventArea"),
+        status: val("eventStatus"),
+        eventDate: fromLimaInput(val("eventDate")),
+        location: val("eventLocation").trim(),
+        description: val("eventDescription").trim(),
+      }),
+    });
+    eventCreateForm.reset();
+    eventCreateForm.hidden = true;
+    showMessage("Evento registrado en cms_events.");
+    await loadCmsEvents();
+  } catch (error) {
+    showMessage(messageOf(error), true);
+  } finally {
+    lockForm(eventCreateForm, false);
+  }
+});
+
+element("refresh-archive-btn").addEventListener("click", () => {
+  void loadCmsEvents();
+  void loadAuditEvents();
+});
+element("cms-events-filter-status").addEventListener("change", renderCmsEvents);
+element("cms-events-filter-area").addEventListener("change", renderCmsEvents);
+element("cms-events-search").addEventListener("input", renderCmsEvents);
+element("refresh-audit-btn").addEventListener("click", () => { void loadAuditEvents(); });
+element("audit-filter-kind").addEventListener("change", renderAuditEvents);
+element("audit-search").addEventListener("input", renderAuditEvents);
+
 async function initialize(): Promise<void> {
   element("recruitment-login").hidden = true;
   element("recruitment-dashboard").hidden = false;
   lockForm(configForm, true);
   try {
-    const { session } = await request<{ session: { role: string } }>("/session");
-    demoMode = session.role === 'demo';
+    const authInfo = await request<{
+      session: { role: string; email?: string; area?: string; name?: string };
+      managesRecruitment: boolean;
+      canEditAllAreaProfiles: boolean;
+    }>("/session");
+    currentSession = authInfo.session;
+    demoMode = authInfo.session.role === "demo";
+    canManageFullCall = authInfo.managesRecruitment;
+    canEditAllProfiles = authInfo.canEditAllAreaProfiles;
+
+    if (authInfo.session.role === "director" && authInfo.session.area && (AREA_IDS as readonly string[]).includes(authInfo.session.area)) {
+      selectedAreaProfile = authInfo.session.area as AreaId;
+    }
+
+    // Hide GTH-only tabs when signed in as DCC or another area director
+    for (const gthOnly of ["applications", "communications", "access"]) {
+      const btn = document.querySelector<HTMLButtonElement>(`[data-panel="${gthOnly}"]`);
+      if (btn) btn.hidden = !canManageFullCall;
+    }
+
     if (demoMode) {
       showMessage("Demo · Datos ficticios · Solo lectura");
-      document.querySelectorAll<HTMLButtonElement>('button').forEach(button => {
-        if (['preview-create', 'preview-disable', 'purge-tests', 'delete-application', 'process-emails', 'remind-all'].includes(button.id)) button.disabled = true;
+      document.querySelectorAll<HTMLButtonElement>("button").forEach((button) => {
+        if (["preview-create", "preview-disable", "purge-tests", "delete-application", "process-emails", "remind-all", "toggle-event-create-btn"].includes(button.id)) button.disabled = true;
       });
     }
+
     await loadConfig();
-    void loadApplications();
+    void loadConfigHistory();
+    if (canManageFullCall) {
+      void loadApplications();
+    }
+    if (!canManageFullCall || location.hash === "#area-profiles") {
+      switchPanel("area-profiles");
+    }
   } catch (error) {
     if (!token) return;
     showMessage(`${messageOf(error)} La configuración y las postulaciones requieren la conexión del servidor.`, true);

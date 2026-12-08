@@ -27,7 +27,7 @@ const statuses: Record<string, number> = {
   invalid_template: 400, reason_required: 400, invalid_delivery: 500, lease_lost: 409,
 };
 export async function recruitmentRpc<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-  if (!/^recruitment_[a-z_]+$/.test(name)) throw new RecruitmentError('internal', 'Operación no permitida.', 500);
+  if (!/^(recruitment|cms)_[a-z_]+$/.test(name)) throw new RecruitmentError('internal', 'Operación no permitida.', 500);
   let data: unknown; let error: { message: string; code?: string } | null;
   if (localDevelopmentDatabase()) {
     const { localRpc } = await import('../recruitment-local-db');

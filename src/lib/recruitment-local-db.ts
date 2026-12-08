@@ -29,7 +29,7 @@ async function openDatabase(): Promise<PGlite> {
 
 export async function localRpc<T>(name: string, args: Record<string, unknown> = {}, previewKey?: string): Promise<RpcResponse<T>> {
   try {
-    if (!/^recruitment_[a-z_]+$/.test(name)) throw new Error('Función local no permitida.');
+    if (!/^(recruitment|cms)_[a-z_]+$/.test(name)) throw new Error('Función local no permitida.');
     const entries = Object.entries(args);
     if (entries.some(([key]) => !/^p_[a-z_]+$/.test(key))) throw new Error('Parámetros no permitidos.');
     connection ||= openDatabase();
