@@ -184,7 +184,12 @@ async function handle(request: Request, rawPath: string | undefined): Promise<Re
       const actor = session.role === 'director' ? session.email : 'contraseña de administración';
       // Any authenticated director can read call config & revision history, and propose or manage area requirements per role.
       if (action === 'config' && method === 'GET') return json(await recruitment.adminConfig());
-      if (action === 'config-history' && method === 'GET') return json(await recruitment.configHistory());
+      if (action === 'config-history' && method === 'GET') {
+        const url = new URL(request.url);
+        const limitParam = Number(url.searchParams.get('limit') || '50');
+        const kindParam = url.searchParams.get('kind') || null;
+        return json(await recruitment.configHistory(Number.isFinite(limitParam) ? limitParam : 50, kindParam));
+      }
       if (path[1] === 'area-profiles' && path[2] && path.length === 3 && method === 'PUT') {
         const targetArea = path[2].toUpperCase();
         const payload = await body(request) as Record<string, unknown>;

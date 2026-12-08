@@ -89,8 +89,11 @@ export async function saveConfig(input: unknown, actor = 'administracion-compart
   response.config = withAllAreas(response.config);
   return response;
 }
-export async function configHistory(limit = 30) {
-  return recruitmentRpc<{ events: ConfigRevisionEvent[] }>('recruitment_config_history', { p_limit: limit });
+export async function configHistory(limit = 50, kind?: string | null) {
+  return recruitmentRpc<{ events: ConfigRevisionEvent[] }>('recruitment_config_history', {
+    p_limit: limit,
+    p_kind: kind || null,
+  });
 }
 export async function saveAreaProfile(
   area: string,

@@ -12,6 +12,7 @@ import type {
   RecruitmentConfig,
   RecruitmentStage,
 } from "../lib/recruitment/types";
+import type { CmsEventRecord, CmsEventStatus } from "../lib/cms/events-service";
 import { AREA_IDS, AREA_NAMES, evaluationArea, allowedApplicationTransitions } from "../lib/recruitment/types";
 import { DEFAULT_APPLICATION_LINKS, DEFAULT_AREA_PROFILES, DEFAULT_RECRUITMENT_STAGES } from "../lib/recruitment/area-profiles-defaults";
 
@@ -276,10 +277,10 @@ element("recruitment-logout").addEventListener("click", async () => {
 
 function switchPanel(panel: string): void {
   const allowedPanels = canManageFullCall
-    ? ["configuration", "area-profiles", "applications", "communications", "access"]
-    : ["configuration", "area-profiles"];
+    ? ["configuration", "area-profiles", "archive-history", "applications", "communications", "access"]
+    : ["configuration", "area-profiles", "archive-history"];
   const target = allowedPanels.includes(panel) ? panel : "area-profiles";
-  for (const name of ["configuration", "area-profiles", "applications", "communications", "access"]) {
+  for (const name of ["configuration", "area-profiles", "archive-history", "applications", "communications", "access"]) {
     element(`panel-${name}`).hidden = name !== target;
   }
   document.querySelectorAll<HTMLButtonElement>("[data-panel]").forEach((button) => {
@@ -290,6 +291,10 @@ function switchPanel(panel: string): void {
     renderAreaProfileTabs();
     renderAreaProfileEditor();
     void loadConfigHistory();
+  }
+  if (target === "archive-history") {
+    void loadCmsEvents();
+    void loadAuditEvents();
   }
   if (target === "applications" && canManageFullCall) void loadApplications();
   if (target === "communications" && canManageFullCall) void loadCommunications();
@@ -1823,6 +1828,20 @@ function describeRevisionEvent(event: ConfigRevisionEvent): { badge: string; sum
       summary: `${area}: ${closed ? "Cerrada recepción de 2.ª opción" : "Reabierta"}`,
     };
   }
+  if (event.kind === "templates") {
+    const count = Array.isArray(after) ? after.length : "varias";
+    return { badge: "Plantillas", summary: `Actualización de ${count} plantillas de correo.` };
+  }
+  if (event.kind === "directors") {
+    const count = Array.isArray(after) ? after.length : 0;
+    return { badge: "Directores", summary: `Lista de directores actualizada (${count} registros).` };
+  }
+  if (event.kind === "preview") {
+    return {
+      badge: "Enlace de prueba",
+      summary: after.enabled ? "Se generó un enlace de prueba activo." : "Se desactivó el enlace de prueba.",
+    };
+  }
   // configuration
   const diffs: string[] = [];
   if (before.enabled !== after.enabled) {
@@ -1892,6 +1911,278 @@ async function loadConfigHistory(): Promise<void> {
 element("history-filter").addEventListener("change", renderConfigHistory);
 element("refresh-history-btn").addEventListener("click", () => { void loadConfigHistory(); });
 
+element("history-filter").addEventListener("change", renderConfigHistory);
+element("refresh-history-btn").addEventListener("click", () => { void loadConfigHistory(); });
+
+// ============================================================================
+// Archivo de Eventos Pasados (cms_events) y Auditoría recruitment_config_events (CMS-20)
+// ============================================================================
+
+let cmsEventsCache: CmsEventRecord[] = [];
+let auditEventsCache: ConfigRevisionEvent[] = [];
+
+const eventCreateForm = element<HTMLFormElement>("cms-event-create-form");
+const eventAreaSelect = eventCreateForm.elements.namedItem("eventArea") as HTMLSelectElement;
+const eventFilterAreaSelect = element<HTMLSelectElement>("cms-events-filter-area");
+for (const [id, label] of directorAreas) {
+  eventAreaSelect.add(new Option(`${id} · ${label}`, id));
+  eventFilterAreaSelect.add(new Option(`${id} · ${label}`, id));
+}
+
+async function cmsEventsRequest<T>(path = "", options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  if (options.body) headers.set("Content-Type", "application/json");
+  const response = await fetch(`/api/cms/events${path}`, { ...options, headers, cache: "no-store" });
+  const result = await response.json().catch(() => ({})) as { error?: string };
+  if (response.status === 401) { clearSession(); toLogin("expirada"); }
+  if (!response.ok) throw new Error(result.error || `Error en eventos CMS (${response.status}).`);
+  return result as T;
+}
+
+function cmsEventStatusBadge(status: CmsEventStatus): HTMLElement {
+  const map: Record<CmsEventStatus, { label: string; cls: string }> = {
+    published: { label: "Publicado", cls: "badge status status-joined" },
+    pending_review: { label: "En revisión", cls: "badge status status-progress" },
+    draft: { label: "Borrador", cls: "badge status status-inactive" },
+    archived: { label: "Archivado", cls: "badge status status-negative" },
+  };
+  const info = map[status] || map.draft;
+  return node("span", info.label, info.cls);
+}
+
+function canMutateCmsEvent(event: CmsEventRecord): boolean {
+  if (demoMode) return false;
+  if (canEditAllProfiles) return true;
+  return currentSession?.role === "director" && currentSession.area === event.area;
+}
+
+function renderCmsEvents(): void {
+  const list = element("cms-events-list");
+  const counters = element("cms-events-counters");
+  const statusFilterVal = element<HTMLSelectElement>("cms-events-filter-status").value;
+  const areaFilterVal = element<HTMLSelectElement>("cms-events-filter-area").value;
+  const searchVal = element<HTMLInputElement>("cms-events-search").value.trim().toLowerCase();
+
+  const totalCount = cmsEventsCache.length;
+  const archivedCount = cmsEventsCache.filter((ev) => ev.status === "archived").length;
+  const activeCount = totalCount - archivedCount;
+  counters.replaceChildren(
+    node("span", `Total: ${totalCount}`, "badge"),
+    node("span", `Activos: ${activeCount}`, "badge status status-joined"),
+    node("span", `Archivados: ${archivedCount}`, "badge status status-inactive")
+  );
+
+  const filtered = cmsEventsCache.filter((ev) => {
+    if (statusFilterVal === "active" && ev.status === "archived") return false;
+    if (statusFilterVal !== "all" && statusFilterVal !== "active" && ev.status !== statusFilterVal) return false;
+    if (areaFilterVal !== "ALL" && ev.area !== areaFilterVal) return false;
+    if (searchVal) {
+      const hay = `${ev.title} ${ev.location} ${ev.description} ${ev.area}`.toLowerCase();
+      if (!hay.includes(searchVal)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    list.replaceChildren(node("p", "No hay eventos registrados que coincidan con los filtros seleccionados.", "muted"));
+    return;
+  }
+
+  list.replaceChildren(
+    ...filtered.map((ev) => {
+      const card = node("article", undefined, `app-card ${ev.status === "archived" ? "tone-inactive" : "tone-joined"}`);
+      const info = node("div", undefined, "app-card-info");
+      info.append(node("h3", ev.title));
+
+      const meta = node("div", undefined, "app-meta");
+      meta.append(
+        cmsEventStatusBadge(ev.status),
+        node("span", `${ev.area} · ${AREA_NAMES[ev.area] || ev.area}`, "badge"),
+        node("span", ev.eventDate ? formattedDate(ev.eventDate) : "Sin fecha programada", "badge")
+      );
+      if (ev.location) meta.append(node("span", ev.location, "badge"));
+      info.append(meta);
+
+      if (ev.description) {
+        info.append(node("p", ev.description, "muted"));
+      }
+
+      if (ev.status === "archived") {
+        const archiveMeta = node("div", undefined, "archive-meta-box");
+        archiveMeta.append(
+          node("span", `Archivado el ${formattedDate(ev.archivedAt)} por ${ev.archivedBy || "administración"}`),
+          node("span", `Estado previo preservado: ${ev.previousStatus || "published"}`),
+          ...(ev.archiveReason ? [node("span", `Motivo: ${ev.archiveReason}`)] : [])
+        );
+        info.append(archiveMeta);
+      }
+
+      const actions = node("div", undefined, "button-row");
+      const canMutate = canMutateCmsEvent(ev);
+
+      if (ev.status !== "archived") {
+        const archiveBtn = node("button", "Archivar evento", "secondary");
+        archiveBtn.type = "button";
+        archiveBtn.disabled = !canMutate;
+        archiveBtn.addEventListener("click", async () => {
+          const reason = prompt(`¿Archivar "${ev.title}"? Sus datos se conservarán intactos.\nMotivo (opcional):`, "Evento concluido");
+          if (reason === null) return;
+          archiveBtn.disabled = true;
+          try {
+            await cmsEventsRequest(`/${ev.id}/archive`, {
+              method: "POST",
+              body: JSON.stringify({ reason }),
+            });
+            showMessage(`Evento "${ev.title}" archivado sin pérdida de registros.`);
+            await loadCmsEvents();
+          } catch (error) {
+            showMessage(messageOf(error), true);
+            archiveBtn.disabled = false;
+          }
+        });
+        actions.append(archiveBtn);
+      } else {
+        const restoreBtn = node("button", "Restaurar evento", "primary");
+        restoreBtn.type = "button";
+        restoreBtn.disabled = !canMutate;
+        restoreBtn.addEventListener("click", async () => {
+          restoreBtn.disabled = true;
+          try {
+            await cmsEventsRequest(`/${ev.id}/restore`, {
+              method: "POST",
+              body: JSON.stringify({}),
+            });
+            showMessage(`Evento "${ev.title}" restaurado correctamente.`);
+            await loadCmsEvents();
+          } catch (error) {
+            showMessage(messageOf(error), true);
+            restoreBtn.disabled = false;
+          }
+        });
+        actions.append(restoreBtn);
+      }
+
+      card.append(info, actions);
+      return card;
+    })
+  );
+}
+
+async function loadCmsEvents(): Promise<void> {
+  try {
+    const res = await cmsEventsRequest<{ events: CmsEventRecord[] }>();
+    cmsEventsCache = res.events || [];
+    renderCmsEvents();
+  } catch (error) {
+    element("cms-events-list").replaceChildren(node("p", messageOf(error), "muted"));
+  }
+}
+
+function renderAuditEvents(): void {
+  const list = element("audit-events-list");
+  const kindVal = element<HTMLSelectElement>("audit-filter-kind").value;
+  const searchVal = element<HTMLInputElement>("audit-search").value.trim().toLowerCase();
+
+  const filtered = auditEventsCache.filter((ev) => {
+    if (kindVal !== "all" && ev.kind !== kindVal) return false;
+    if (searchVal) {
+      const desc = describeRevisionEvent(ev);
+      const hay = `${ev.actor} ${ev.kind} ${desc.badge} ${desc.summary}`.toLowerCase();
+      if (!hay.includes(searchVal)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    list.replaceChildren(node("li", "No hay eventos en recruitment_config_events para este filtro.", "muted"));
+    return;
+  }
+
+  list.replaceChildren(
+    ...filtered.map((ev) => {
+      const item = node("li", undefined, "history-entry");
+      const head = node("div", undefined, "history-entry-head");
+      const desc = describeRevisionEvent(ev);
+      head.append(
+        node("span", desc.badge, "badge"),
+        node("strong", ev.actor || "sistema"),
+        node("span", formattedDate(ev.createdAt), "muted"),
+        node("span", ev.kind, "area-code")
+      );
+      item.append(head, node("p", desc.summary, "history-summary"));
+
+      const details = node("details", undefined, "audit-json-details");
+      const summary = node("summary", "Ver payload JSON (antes / después)");
+      const pre = node("pre", JSON.stringify({ before: ev.beforeValue, after: ev.afterValue }, null, 2), "audit-json-pre");
+      details.append(summary, pre);
+      item.append(details);
+      return item;
+    })
+  );
+}
+
+async function loadAuditEvents(): Promise<void> {
+  try {
+    const res = await request<{ events: ConfigRevisionEvent[] }>("/config-history?limit=100");
+    auditEventsCache = res.events || [];
+    renderAuditEvents();
+  } catch (error) {
+    element("audit-events-list").replaceChildren(node("li", messageOf(error), "muted"));
+  }
+}
+
+element("toggle-event-create-btn").addEventListener("click", () => {
+  eventCreateForm.hidden = !eventCreateForm.hidden;
+  if (!eventCreateForm.hidden && currentSession?.role === "director" && currentSession.area) {
+    eventAreaSelect.value = currentSession.area;
+  }
+});
+
+element("cancel-event-create-btn").addEventListener("click", () => {
+  eventCreateForm.hidden = true;
+  eventCreateForm.reset();
+});
+
+eventCreateForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!eventCreateForm.reportValidity()) return;
+  const val = (name: string) => (eventCreateForm.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value;
+  lockForm(eventCreateForm, true);
+  try {
+    await cmsEventsRequest("", {
+      method: "POST",
+      body: JSON.stringify({
+        title: val("eventTitle").trim(),
+        area: val("eventArea"),
+        status: val("eventStatus"),
+        eventDate: fromLimaInput(val("eventDate")),
+        location: val("eventLocation").trim(),
+        description: val("eventDescription").trim(),
+      }),
+    });
+    eventCreateForm.reset();
+    eventCreateForm.hidden = true;
+    showMessage("Evento registrado en cms_events.");
+    await loadCmsEvents();
+  } catch (error) {
+    showMessage(messageOf(error), true);
+  } finally {
+    lockForm(eventCreateForm, false);
+  }
+});
+
+element("refresh-archive-btn").addEventListener("click", () => {
+  void loadCmsEvents();
+  void loadAuditEvents();
+});
+element("cms-events-filter-status").addEventListener("change", renderCmsEvents);
+element("cms-events-filter-area").addEventListener("change", renderCmsEvents);
+element("cms-events-search").addEventListener("input", renderCmsEvents);
+element("refresh-audit-btn").addEventListener("click", () => { void loadAuditEvents(); });
+element("audit-filter-kind").addEventListener("change", renderAuditEvents);
+element("audit-search").addEventListener("input", renderAuditEvents);
+
 async function initialize(): Promise<void> {
   element("recruitment-login").hidden = true;
   element("recruitment-dashboard").hidden = false;
@@ -1920,7 +2211,7 @@ async function initialize(): Promise<void> {
     if (demoMode) {
       showMessage("Demo · Datos ficticios · Solo lectura");
       document.querySelectorAll<HTMLButtonElement>("button").forEach((button) => {
-        if (["preview-create", "preview-disable", "purge-tests", "delete-application", "process-emails", "remind-all"].includes(button.id)) button.disabled = true;
+        if (["preview-create", "preview-disable", "purge-tests", "delete-application", "process-emails", "remind-all", "toggle-event-create-btn"].includes(button.id)) button.disabled = true;
       });
     }
 
