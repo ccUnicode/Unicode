@@ -1,0 +1,20 @@
+---
+export const prerender = false;
+
+import CmsEventForm from '../../../components/cms/CmsEventForm.astro';
+import CmsLayout from '../../../layouts/CmsLayout.astro';
+
+const user = Astro.locals.user;
+
+if (!user) {
+  return Astro.redirect('/admin/login?redirect=/admin/events/new');
+}
+---
+
+<CmsLayout
+  title="Crear Evento"
+  subtitle="Registra un nuevo evento en el calendario institucional"
+  user={user}
+>
+  <CmsEventForm mode="create" user={user} />
+</CmsLayout>
