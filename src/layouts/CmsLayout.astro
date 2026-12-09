@@ -1,0 +1,138 @@
+---
+import '../styles/global.css';
+import CmsHeader from '../components/cms/CmsHeader.astro';
+import CmsSidebar from '../components/cms/CmsSidebar.astro';
+import { CMS_CACHE_HEADERS, type CmsSessionUser } from '../types/cms';
+
+interface Props {
+  title: string;
+  subtitle?: string;
+  user?: CmsSessionUser | null;
+  pendingCount?: number;
+}
+
+const {
+  title,
+  subtitle,
+  user: propUser,
+  pendingCount = 0,
+} = Astro.props;
+
+Astro.response.headers.set('Cache-Control', CMS_CACHE_HEADERS.ADMIN_PRIVATE['Cache-Control']);
+Astro.response.headers.set('Pragma', CMS_CACHE_HEADERS.ADMIN_PRIVATE.Pragma);
+
+const activeUser = propUser ?? Astro.locals.user;
+const currentPath = Astro.url.pathname;
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <title>{title} | UNICODE CMS</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#75D32D" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <slot name="head" />
+  </head>
+  <body class="bg-[#050505] text-white antialiased min-h-screen font-sans">
+    {
+      activeUser ? (
+        <div class="min-h-screen flex">
+          <CmsSidebar user={activeUser} currentPath={currentPath} pendingCount={pendingCount} />
+
+          <div class="flex-1 min-w-0 flex flex-col">
+            <CmsHeader user={activeUser} title={title} subtitle={subtitle} pendingCount={pendingCount}>
+              <slot name="header-actions" slot="actions" />
+            </CmsHeader>
+
+            <main class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+              <slot />
+            </main>
+          </div>
+        </div>
+      ) : (
+        <main class="min-h-screen flex items-center justify-center px-4">
+          <div class="max-w-md w-full bg-[#0F0F0F] border border-zinc-800 rounded-2xl p-6 text-center space-y-4">
+            <h1 class="text-lg font-bold text-white">Sesión requerida</h1>
+            <p class="text-sm text-zinc-400">
+              Inicia sesión con tu cuenta institucional para acceder al panel CMS.
+            </p>
+            <a
+              href="/admin/login"
+              class="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-unicode text-black text-sm font-bold hover:bg-unicode-light transition-colors"
+            >
+              Ir a Iniciar Sesión
+            </a>
+          </div>
+        </main>
+      )
+    }
+
+    <script>
+      function setupCmsShell() {
+        const sidebar = document.getElementById('cms-sidebar');
+        const backdrop = document.getElementById('cms-sidebar-backdrop');
+        const openBtn = document.querySelector<HTMLButtonElement>('[data-cms-sidebar-open]');
+        const closeBtns = document.querySelectorAll<HTMLButtonElement>('[data-cms-sidebar-close]');
+
+        const setSidebarOpen = (open: boolean) => {
+          if (!sidebar || !backdrop) return;
+          sidebar.classList.toggle('-translate-x-full', !open);
+          backdrop.classList.toggle('hidden', !open);
+          openBtn?.setAttribute('aria-expanded', String(open));
+          document.body.style.overflow = open ? 'hidden' : '';
+        };
+
+        if (openBtn && openBtn.dataset.cmsBound !== 'true') {
+          openBtn.dataset.cmsBound = 'true';
+          openBtn.addEventListener('click', () => setSidebarOpen(true));
+        }
+
+        closeBtns.forEach((btn) => {
+          if (btn.dataset.cmsBound === 'true') return;
+          btn.dataset.cmsBound = 'true';
+          btn.addEventListener('click', () => setSidebarOpen(false));
+        });
+
+        if (backdrop && backdrop.dataset.cmsBound !== 'true') {
+          backdrop.dataset.cmsBound = 'true';
+          backdrop.addEventListener('click', () => setSidebarOpen(false));
+        }
+
+        if (document.documentElement.dataset.cmsEscBound !== 'true') {
+          document.documentElement.dataset.cmsEscBound = 'true';
+          document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') {
+              setSidebarOpen(false);
+            }
+          });
+        }
+
+        document.querySelectorAll<HTMLButtonElement>('[data-cms-logout]').forEach((btn) => {
+          if (btn.dataset.cmsBound === 'true') return;
+          btn.dataset.cmsBound = 'true';
+
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            try {
+              await fetch('/api/cms/auth/logout', { method: 'POST' });
+            } finally {
+              window.location.href = '/admin/login';
+            }
+          });
+        });
+      }
+
+      setupCmsShell();
+      document.addEventListener('astro:page-load', setupCmsShell);
+    </script>
+  </body>
+</html>
