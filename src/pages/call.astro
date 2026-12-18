@@ -1,13 +1,47 @@
 ---
+export const prerender = false;
+
 import Layout from "../layouts/Layout.astro";
 import Navbar from "../components/navbar.astro";
 import HeroCall from "../components/components-call/hero-call.astro";
+import CallSchedule from "../components/components-call/call-schedule.astro";
+import CallAreaRequirements from "../components/components-call/call-area-requirements.astro";
 import { publicConfig } from "../lib/recruitment/service";
-const recruitment = await publicConfig();
+import { getCallPublicConfig } from "../lib/cms/call-service";
+import { buildPublicCallViewModel } from "../lib/cms/call-public";
+
+const [recruitment, cmsCall] = await Promise.all([
+  publicConfig(),
+  getCallPublicConfig(),
+]);
+
+const viewModel = buildPublicCallViewModel(recruitment, cmsCall.settings);
 Astro.response.headers.set("Cache-Control", "no-store");
 ---
 
 <Layout title="Convocatoria">
   <Navbar />
-  <HeroCall recruitment={recruitment} />
+  <HeroCall
+    recruitment={recruitment}
+    subtitle={viewModel.subtitle}
+    heroDescription={viewModel.heroDescription}
+    bannerImageUrl={viewModel.bannerImageUrl}
+  />
+  {
+    viewModel.showDetails && (
+      <>
+        <CallSchedule
+          stages={viewModel.scheduleStages}
+          opensAt={viewModel.opensAt}
+          closesAt={viewModel.closesAt}
+          extensionAt={viewModel.extensionAt}
+        />
+        <CallAreaRequirements
+          areas={viewModel.areaRequirements}
+          isOpen={viewModel.isOpen}
+          registrationUrl={viewModel.registrationUrl}
+        />
+      </>
+    )
+  }
 </Layout>
