@@ -7,8 +7,9 @@ import { renderRecruitmentEmailHtml } from '../recruitment-email-layout';
 import { createVideoTicket } from '../video-ticket';
 import { unsubscribeUrl } from '../unsubscribe';
 import { databaseConfigured, localDevelopmentDatabase, recruitmentRpc } from './database';
-import { record, RecruitmentError, validateApplicationData, validateConfig, validateTemplates, withAllAreas } from './validation';
-import { AREA_IDS, AREA_NAMES, allowedApplicationTransitions, type ApplicationStatus, type EmailQueueItem, type RecruitmentApplication, type RecruitmentConfig, type RecruitmentUpload } from './types';
+import { record, RecruitmentError, validateApplicationData, validateAreaProfileInput, validateConfig, validateTemplates, withAllAreas } from './validation';
+import { DEFAULT_AREA_PROFILES } from './area-profiles-defaults';
+import { AREA_IDS, AREA_NAMES, allowedApplicationTransitions, type ApplicationStatus, type AreaId, type ConfigRevisionEvent, type EmailQueueItem, type RecruitmentApplication, type RecruitmentConfig, type RecruitmentUpload } from './types';
 
 const env = (name: string): string | undefined => import.meta.env[name] || process.env[name];
 type ApplicationResponse = { application: RecruitmentApplication };
@@ -83,7 +84,47 @@ export async function purgeTestApplications() {
   for (const file of result.files) { try { await deleteVideo(file); videosDeleted++; } catch { /* Already gone or not uploaded. */ } }
   return { removed: result.removed, videosDeleted, videosPending: result.files.length - videosDeleted };
 }
-export async function saveConfig(input: unknown) { return recruitmentRpc<ConfigResponse>('recruitment_update_config', { p_config: validateConfig(input), p_actor: 'administracion-compartida' }); }
+export async function saveConfig(input: unknown, actor = 'administracion-compartida') {
+  const response = await recruitmentRpc<ConfigResponse>('recruitment_update_config', { p_config: validateConfig(input), p_actor: actor });
+  response.config = withAllAreas(response.config);
+  return response;
+}
+export async function configHistory(limit = 30) {
+  return recruitmentRpc<{ events: ConfigRevisionEvent[] }>('recruitment_config_history', { p_limit: limit });
+}
+export async function saveAreaProfile(
+  area: string,
+  input: unknown,
+  mode: 'publish' | 'propose' | 'approve' | 'reject',
+  actor: string,
+  expectedRevision?: number | null
+) {
+  if (!(AREA_IDS as readonly string[]).includes(area)) {
+    throw new RecruitmentError('invalid_area', 'Área no válida.');
+  }
+  const areaId = area as AreaId;
+  const body = record(input);
+  let profilePayload: Record<string, unknown>;
+  if (mode === 'reject') {
+    profilePayload = { note: typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '' };
+  } else if (mode === 'approve' && body.summary === undefined && body.whatWeLookFor === undefined) {
+    profilePayload = { note: typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '' };
+  } else {
+    profilePayload = {
+      ...validateAreaProfileInput(body),
+      ...(mode === 'propose' ? { baseProfile: DEFAULT_AREA_PROFILES[areaId] } : {}),
+    };
+  }
+  const response = await recruitmentRpc<ConfigResponse>('recruitment_save_area_profile', {
+    p_area: areaId,
+    p_profile: profilePayload,
+    p_mode: mode,
+    p_actor: actor,
+    p_expected_revision: typeof expectedRevision === 'number' && Number.isInteger(expectedRevision) ? expectedRevision : null,
+  });
+  response.config = withAllAreas(response.config);
+  return response;
+}
 
 export async function createDraft(input: unknown, origin: string, ip: string) {
   const settings = await publicConfig();
