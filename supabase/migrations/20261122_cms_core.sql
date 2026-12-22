@@ -516,7 +516,8 @@ DECLARE
     v_title       varchar(200);
     v_operation   text;
 BEGIN
-    IF auth.uid() IS NULL AND current_setting('app.cms_audit_handled', true) = 'true' THEN
+    IF current_setting('app.cms_audit_handled', true) = 'true'
+       AND COALESCE(NULLIF(current_setting('role', true), 'none'), session_user) NOT IN ('authenticated', 'anon') THEN
         RETURN COALESCE(NEW, OLD);
     END IF;
 
