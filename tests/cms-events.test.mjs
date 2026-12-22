@@ -1027,28 +1027,100 @@ test('incremental migration upgrades a CMS-9 database without re-running 2026112
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO authenticated;
   `);
 
-  // Simular una base que ya ejecutó CMS-9 original (sin las RPCs ni triggers endurecidos)
+  // Simular una base que ya ejecutó CMS-9 original (sin las RPCs ni triggers endurecidos
+  // y con las políticas RLS iniciales donde delegate estaba limitado a draft/pending_review)
   await db.exec(cmsMigrationSql);
   await db.exec(`
     DROP TRIGGER IF EXISTS trg_cms_events_audit_direct ON public.cms_events;
+    DROP TRIGGER IF EXISTS trg_cms_projects_audit_direct ON public.cms_projects;
+    DROP TRIGGER IF EXISTS trg_cms_news_audit_direct ON public.cms_news;
+    DROP TRIGGER IF EXISTS trg_cms_alliances_audit_direct ON public.cms_alliances;
+    DROP TRIGGER IF EXISTS trg_cms_metrics_audit_direct ON public.cms_metrics;
+    DROP TRIGGER IF EXISTS trg_cms_board_members_audit_direct ON public.cms_board_members;
     DROP TRIGGER IF EXISTS trg_cms_events_enforce_status_transition ON public.cms_events;
     DROP FUNCTION IF EXISTS public.cms_events_audit_direct_write();
+    DROP FUNCTION IF EXISTS public.cms_content_audit_direct_write();
     DROP FUNCTION IF EXISTS public.cms_events_enforce_status_transition();
     DROP FUNCTION IF EXISTS public.cms_event_create(jsonb, uuid, text, text);
     DROP FUNCTION IF EXISTS public.cms_event_update(uuid, public.cms_content_status, jsonb, uuid, text, text[]);
     DROP FUNCTION IF EXISTS public.cms_event_transition_status(uuid, public.cms_content_status, public.cms_content_status, text, uuid, text, text, text);
     DROP FUNCTION IF EXISTS public.cms_event_delete(uuid, uuid, text);
     DROP FUNCTION IF EXISTS public.cms_admin_board_members();
+
+    DROP POLICY IF EXISTS "Creacion de eventos segun flujo dual y area" ON public.cms_events;
+    CREATE POLICY "Creacion de eventos segun flujo dual y area"
+        ON public.cms_events
+        FOR INSERT
+        TO authenticated
+        WITH CHECK (
+            EXISTS (
+                SELECT 1 FROM public.cms_current_permission() cp
+                WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
+                   OR (cp.role = 'director' AND cp.area_scope = cms_events.area_scope)
+                   OR (
+                       cp.role = 'delegate'
+                       AND cp.area_scope = cms_events.area_scope
+                       AND cms_events.status IN ('draft', 'pending_review')
+                   )
+            )
+        );
+
+    DROP POLICY IF EXISTS "Actualizacion de eventos segun flujo dual y area" ON public.cms_events;
+    CREATE POLICY "Actualizacion de eventos segun flujo dual y area"
+        ON public.cms_events
+        FOR UPDATE
+        TO authenticated
+        USING (
+            EXISTS (
+                SELECT 1 FROM public.cms_current_permission() cp
+                WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
+                   OR (cp.role = 'director' AND cp.area_scope = cms_events.area_scope)
+                   OR (
+                       cp.role = 'delegate'
+                       AND cp.area_scope = cms_events.area_scope
+                       AND cms_events.status IN ('draft', 'pending_review')
+                   )
+            )
+        )
+        WITH CHECK (
+            EXISTS (
+                SELECT 1 FROM public.cms_current_permission() cp
+                WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
+                   OR (cp.role = 'director' AND cp.area_scope = cms_events.area_scope)
+                   OR (
+                       cp.role = 'delegate'
+                       AND cp.area_scope = cms_events.area_scope
+                       AND cms_events.status IN ('draft', 'pending_review')
+                   )
+            )
+        );
   `);
 
-  await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [
-    ACTORS.directorId.userId,
-    ACTORS.directorId.email,
-  ]);
-  await db.query(
-    'INSERT INTO public.cms_user_permissions (user_id, email, role, area_scope, is_active) VALUES ($1, $2, $3, $4, true)',
-    [ACTORS.directorId.userId, ACTORS.directorId.email, 'director', 'ID'],
+  for (const actor of [ACTORS.admin, ACTORS.directorId, ACTORS.delegateId]) {
+    await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [
+      actor.userId,
+      actor.email,
+    ]);
+    await db.query(
+      'INSERT INTO public.cms_user_permissions (user_id, email, role, area_scope, is_active) VALUES ($1, $2, $3, $4, true)',
+      [actor.userId, actor.email, actor.role, actor.area_scope],
+    );
+  }
+
+  // Antes de la incremental, delegate NO puede insertar un evento directamente en published
+  await db.exec(
+    `SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub', '${ACTORS.delegateId.userId}', false);`,
   );
+  await assert.rejects(
+    () =>
+      db.query(
+        `INSERT INTO public.cms_events
+          (slug, title, description, event_date, location, category, area_scope, thumbnail_url, status)
+         VALUES ('evento-pre-upgrade-delegado', 'Bloqueado Pre Upgrade', 'Desc', now(), 'UNI', 'Workshop', 'ID', '/img.webp', 'published')`,
+      ),
+    /row-level security/,
+  );
+  await db.exec("RESET ROLE; SELECT set_config('request.jwt.claim.sub', '', false);");
 
   // Aplicar únicamente la migración incremental de CMS-13
   await db.exec(cmsIncrementalMigrationSql);
@@ -1087,6 +1159,63 @@ test('incremental migration upgrades a CMS-9 database without re-running 2026112
     { action: 'create', from_status: null, to_status: 'draft', actor_email: ACTORS.directorId.email },
     { action: 'update', from_status: 'draft', to_status: 'draft', actor_email: ACTORS.directorId.email },
     { action: 'approve_publish', from_status: 'draft', to_status: 'published', actor_email: ACTORS.directorId.email },
+  ]);
+
+  // Tras la incremental, delegate SÍ puede publicar directo en ID y sigue bloqueado en ACD
+  await db.exec(
+    `SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub', '${ACTORS.delegateId.userId}', false);`,
+  );
+  const delegatedUpgrade = await db.query(
+    `INSERT INTO public.cms_events
+      (slug, title, description, event_date, location, category, area_scope, thumbnail_url, status)
+     VALUES ('evento-post-upgrade-delegado', 'Publicado Post Upgrade', 'Desc', now(), 'UNI', 'Workshop', 'ID', '/img.webp', 'published')
+     RETURNING id, status`,
+  );
+  assert.equal(delegatedUpgrade.rows[0].status, 'published');
+  await assert.rejects(
+    () =>
+      db.query(
+        `INSERT INTO public.cms_events
+          (slug, title, description, event_date, location, category, area_scope, thumbnail_url, status)
+         VALUES ('evento-post-upgrade-acd', 'Bloqueado ACD', 'Desc', now(), 'UNI', 'Workshop', 'ACD', '/img.webp', 'published')`,
+      ),
+    /row-level security/,
+  );
+  await db.exec("RESET ROLE; SELECT set_config('request.jwt.claim.sub', '', false);");
+
+  // Con ambas migraciones aplicadas, una publicación RPC bajo service_role con claim sub distinto
+  // deja exactamente 1 fila de auditoría en cms_audit_logs (sin duplicado del trigger directo).
+  const svcDraft = await db.query(
+    'SELECT public.cms_event_create($1::jsonb, $2::uuid, $3::text, $4::text) AS data',
+    [
+      JSON.stringify({ ...validEventPayload({ title: 'Evento RPC Service Role Sub' }), slug: 'evento-rpc-sr-sub', status: 'draft' }),
+      ACTORS.delegateId.userId,
+      ACTORS.delegateId.email,
+      ACTORS.delegateId.role,
+    ],
+  );
+  await db.exec(
+    `SET ROLE service_role; SELECT set_config('request.jwt.claim.sub', '${ACTORS.admin.userId}', false);`,
+  );
+  await db.query(
+    "SELECT public.cms_event_transition_status($1::uuid, 'draft', 'published', 'approve_publish', $2::uuid, $3::text, 'director')",
+    [svcDraft.rows[0].data.id, ACTORS.directorId.userId, ACTORS.directorId.email],
+  );
+  await db.exec("RESET ROLE; SELECT set_config('request.jwt.claim.sub', '', false);");
+
+  const publishLogs = await db.query(
+    `SELECT action, actor_id, actor_email, metadata->>'source' AS source
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_events' AND entity_id = $1 AND action = 'approve_publish'`,
+    [svcDraft.rows[0].data.id],
+  );
+  assert.deepEqual(publishLogs.rows, [
+    {
+      action: 'approve_publish',
+      actor_id: ACTORS.directorId.userId,
+      actor_email: ACTORS.directorId.email,
+      source: null,
+    },
   ]);
 });
 
@@ -1148,4 +1277,96 @@ test('resolveCmsActor reuses middleware locals.user even when request has stale 
   const errBody = await errRes.json();
   assert.equal(errBody.success, false);
   assert.equal(errBody.error.code, 'UNAUTHORIZED');
+});
+
+test('renewed session from CMS-10 middleware keeps Events POST and GET working even when Request carries expired cookie', async (t) => {
+  const { repository } = await createPgliteCmsHarness(t);
+
+  const jar = new Map([
+    ['sb-access-token', { value: 'expired-access-token-000000' }],
+    ['sb-refresh-token', { value: 'valid-refresh-token-111111' }],
+  ]);
+  const mockCookies = {
+    get: (name) => jar.get(name),
+    set: (name, value) => jar.set(name, { value }),
+    delete: (name) => jar.delete(name),
+  };
+
+  // Simula getUser fallando por token expirado y refreshSession renovando con éxito en middleware (#187)
+  const renewedUser = await auth.verifyCmsSession(mockCookies, {
+    anonClient: {
+      auth: {
+        async getUser() {
+          return { data: { user: null }, error: new Error('JWT expired') };
+        },
+        async refreshSession({ refresh_token }) {
+          assert.equal(refresh_token, 'valid-refresh-token-111111');
+          return {
+            data: {
+              user: { id: ACTORS.delegateId.userId },
+              session: {
+                access_token: 'renewed-access-token-999999',
+                refresh_token: 'renewed-refresh-token-888888',
+              },
+            },
+            error: null,
+          };
+        },
+      },
+    },
+    loadPermissions: async (userId) => {
+      assert.equal(userId, ACTORS.delegateId.userId);
+      return {
+        id: ACTORS.delegateId.userId,
+        email: ACTORS.delegateId.email,
+        role: 'editor',
+        dbRole: 'delegate',
+        areaScope: 'ID',
+        canPublish: false,
+        isActive: true,
+        createdAt: '',
+        updatedAt: '',
+      };
+    },
+  });
+
+  assert.ok(renewedUser);
+  assert.equal(jar.get('sb-access-token')?.value, 'renewed-access-token-999999');
+  assert.equal(jar.get('sb-refresh-token')?.value, 'renewed-refresh-token-888888');
+
+  // Request aún conserva la cookie vencida original, pero locals.user trae la sesión recién renovada
+  const postRes = await indexRoute.handlePostCmsEvent(
+    new Request('http://localhost:4321/api/cms/events', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        cookie: 'sb-access-token=expired-access-token-000000',
+      },
+      body: JSON.stringify(
+        validEventPayload({
+          title: 'Evento Con Sesión Renovada',
+          slug: 'evento-con-sesion-renovada',
+          status: 'published',
+        }),
+      ),
+    }),
+    { user: renewedUser },
+    repository,
+  );
+  assert.equal(postRes.status, 201);
+  const postBody = await postRes.json();
+  assert.equal(postBody.data.status, 'published');
+  assert.equal(postBody.data.reviewed_by, ACTORS.delegateId.userId);
+
+  const getRes = await indexRoute.handleGetCmsEvents(
+    new Request('http://localhost:4321/api/cms/events?search=Renovada', {
+      headers: { cookie: 'sb-access-token=expired-access-token-000000' },
+    }),
+    { user: renewedUser },
+    repository,
+  );
+  assert.equal(getRes.status, 200);
+  const getBody = await getRes.json();
+  assert.equal(getBody.pagination.total, 1);
+  assert.equal(getBody.data[0].slug, 'evento-con-sesion-renovada');
 });
