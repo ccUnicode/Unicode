@@ -662,10 +662,6 @@ BEGIN
             v_actor.area_scope, v_target_area;
     END IF;
 
-    IF v_actor.role = 'delegate' AND v_target_status NOT IN ('draft', 'pending_review') THEN
-        RAISE EXCEPTION 'forbidden: Un delegado solo puede crear eventos en estado draft o pending_review.';
-    END IF;
-
     INSERT INTO public.cms_events (
         slug,
         title,
@@ -802,10 +798,6 @@ BEGIN
             v_actor.area_scope, p_patch->>'area_scope';
     END IF;
 
-    IF v_actor.role = 'delegate' AND v_current.status NOT IN ('draft', 'pending_review') THEN
-        RAISE EXCEPTION 'forbidden: Un delegado no puede editar un evento que ya está publicado o archivado.';
-    END IF;
-
     IF v_current.status IS DISTINCT FROM p_expected_status THEN
         RAISE EXCEPTION 'status_conflict: El estado del evento cambió concurrentemente.';
     END IF;
@@ -912,12 +904,6 @@ BEGIN
     IF v_actor.area_scope <> 'ALL' AND v_current.area_scope IS DISTINCT FROM v_actor.area_scope THEN
         RAISE EXCEPTION 'forbidden: Tu cuenta (%) no tiene permisos sobre eventos del área %.',
             v_actor.area_scope, v_current.area_scope;
-    END IF;
-
-    IF v_actor.role = 'delegate'
-       AND (v_current.status NOT IN ('draft', 'pending_review')
-            OR p_next_status NOT IN ('draft', 'pending_review')) THEN
-        RAISE EXCEPTION 'forbidden: Un delegado no tiene permisos para realizar esta transición editorial.';
     END IF;
 
     IF v_current.status IS DISTINCT FROM p_expected_status THEN
@@ -1211,12 +1197,7 @@ CREATE POLICY "Creacion de eventos segun flujo dual y area"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_events.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_events.area_scope
-                   AND cms_events.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_events.area_scope)
         )
     );
 
@@ -1229,24 +1210,14 @@ CREATE POLICY "Actualizacion de eventos segun flujo dual y area"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_events.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_events.area_scope
-                   AND cms_events.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_events.area_scope)
         )
     )
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_events.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_events.area_scope
-                   AND cms_events.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_events.area_scope)
         )
     );
 
@@ -1288,10 +1259,6 @@ CREATE POLICY "Insercion de auditoria CMS para personal activo"
             WHERE cms_audit_logs.actor_id = ca.user_id
               AND lower(cms_audit_logs.actor_email) = ca.email
               AND (ca.area_scope = 'ALL' OR ca.area_scope = cms_audit_logs.area_scope)
-              AND (
-                  ca.role <> 'delegate'
-                  OR cms_audit_logs.action IN ('create', 'update', 'submit_review', 'reject_to_draft')
-              )
         )
     );
 
@@ -1325,12 +1292,7 @@ CREATE POLICY "Creacion de proyectos segun flujo dual y area"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_projects.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_projects.area_scope
-                   AND cms_projects.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_projects.area_scope)
         )
     );
 
@@ -1343,24 +1305,14 @@ CREATE POLICY "Actualizacion de proyectos segun flujo dual y area"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_projects.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_projects.area_scope
-                   AND cms_projects.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_projects.area_scope)
         )
     )
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_projects.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_projects.area_scope
-                   AND cms_projects.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_projects.area_scope)
         )
     );
 
@@ -1432,12 +1384,7 @@ CREATE POLICY "Creacion de alianzas para Admin, DCC y RRPP"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = 'RRPP')
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = 'RRPP'
-                   AND cms_alliances.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = 'RRPP')
         )
     );
 
@@ -1450,24 +1397,14 @@ CREATE POLICY "Actualizacion de alianzas para Admin, DCC y RRPP"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = 'RRPP')
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = 'RRPP'
-                   AND cms_alliances.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = 'RRPP')
         )
     )
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = 'RRPP')
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = 'RRPP'
-                   AND cms_alliances.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = 'RRPP')
         )
     );
 
@@ -1526,7 +1463,7 @@ CREATE POLICY "Lectura editorial de directiva segun ambito"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_board_members.area_scope)
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_board_members.area_scope)
         )
     );
 
@@ -1540,7 +1477,7 @@ CREATE POLICY "Creacion de directiva para Admin, DCC y Directores"
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
                OR (
-                   cp.role = 'director'
+                   cp.role IN ('director', 'delegate')
                    AND cp.area_scope = cms_board_members.area_scope
                    AND cms_board_members.member_type IN ('director', 'lead')
                )
@@ -1557,7 +1494,7 @@ CREATE POLICY "Actualizacion de directiva para Admin, DCC y Directores"
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
                OR (
-                   cp.role = 'director'
+                   cp.role IN ('director', 'delegate')
                    AND cp.area_scope = cms_board_members.area_scope
                    AND cms_board_members.member_type IN ('director', 'lead')
                )
@@ -1568,7 +1505,7 @@ CREATE POLICY "Actualizacion de directiva para Admin, DCC y Directores"
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
                OR (
-                   cp.role = 'director'
+                   cp.role IN ('director', 'delegate')
                    AND cp.area_scope = cms_board_members.area_scope
                    AND cms_board_members.member_type IN ('director', 'lead')
                )
