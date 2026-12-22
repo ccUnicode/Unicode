@@ -286,20 +286,6 @@ function assertCanAccessArea(actor: CmsActor, targetArea: CmsAreaScope): void {
   }
 }
 
-function assertDelegateCanEditEvent(actor: CmsActor, event: Pick<CmsEventRow, 'status'>): void {
-  if (
-    actor.role === 'delegate' &&
-    event.status !== 'draft' &&
-    event.status !== 'pending_review'
-  ) {
-    throw new CmsError(
-      'forbidden',
-      'Un delegado no puede editar un evento que ya está publicado o archivado.',
-      403,
-    );
-  }
-}
-
 export async function listCmsEvents(
   actor: CmsActor,
   rawFilters: CmsEventFilters | URLSearchParams | Record<string, unknown> = { page: 1, pageSize: 20 },
@@ -361,18 +347,6 @@ export async function createCmsEvent(
   const validated = validateCreateEventInput(input);
   assertCanAccessArea(actor, validated.area_scope);
 
-  if (
-    actor.role === 'delegate' &&
-    validated.status !== 'draft' &&
-    validated.status !== 'pending_review'
-  ) {
-    throw new CmsError(
-      'forbidden',
-      'Un delegado solo puede crear eventos en estado draft o pending_review.',
-      403,
-    );
-  }
-
   const isDirectPublish = validated.status === 'published';
   return await repository.create(
     {
@@ -396,7 +370,6 @@ export async function updateCmsEvent(
   repository: CmsEventsRepository = createSupabaseCmsEventsRepository(),
 ): Promise<CmsEventRow> {
   const existing = await getCmsEventById(actor, id, repository);
-  assertDelegateCanEditEvent(actor, existing);
 
   const patch = validateUpdateEventInput(input, existing);
   if (patch.area_scope !== undefined) {
@@ -416,7 +389,6 @@ export async function updateCmsEvent(
         throw new CmsError('not_found', 'No se encontró el evento a actualizar.', 404);
       }
       assertCanAccessArea(actor, latest.area_scope);
-      assertDelegateCanEditEvent(actor, latest);
       throw new CmsError(
         'status_conflict',
         'El estado del evento cambió mientras intentabas actualizarlo. Recarga e intenta nuevamente.',

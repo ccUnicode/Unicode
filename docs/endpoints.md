@@ -168,7 +168,7 @@ Conjunto de endpoints SSR (`export const prerender = false`) para administrar el
   * `admin` (`ALL`): Acceso total en todas las áreas (`GET`, `POST`, `PATCH`, `/status`, `DELETE`).
   * `dcc` (`ALL`): Crea, edita, publica directamente (1 paso) y archiva en todas las áreas. No puede eliminar definitivamente (`DELETE`).
   * `director` (`<AREA>`): Crea, edita, publica directamente (1 paso), aprueba (`pending_review` → `published`), devuelve a borrador (`pending_review` → `draft`) y archiva únicamente dentro de su `area_scope`.
-  * `delegate` (`<AREA>`): Crea y edita en `'draft'` o envía a revisión (`'pending_review'`) dentro de su `area_scope` (flujo 2 pasos). Recibe `403 Forbidden` si intenta publicar/archivar, editar eventos publicados/archivados o acceder a otra área.
+  * `delegate` (`<AREA>`): Crea, edita, publica directamente (1 paso), archiva y restaura dentro de su propio `area_scope`, además de poder usar `'draft'` o `'pending_review'` de forma opcional. Todo cambio queda registrado con su `actor_id` y `actor_email` en `cms_audit_logs` (y `reviewed_by` + `published_at` al publicar). Recibe `403 Forbidden` si intenta acceder/mutar otra área o eliminar definitivamente (`DELETE`).
 
 ---
 
@@ -259,7 +259,7 @@ Crea un nuevo evento y registra la acción `'create'` en `cms_audit_logs`. Si `s
   * `201 Created`: `{ "data": { ...eventoCreado } }`
   * `400 Bad Request`: Campos obligatorios faltantes, categoría o área inválida, `end_date < event_date` o URL insegura (`javascript:`, `data:`, `//...`).
   * `401 Unauthorized`: Token ausente, inválido o expirado.
-  * `403 Forbidden`: El usuario intenta crear en otra área o un `delegate` intenta crear directamente en `published`/`archived`.
+  * `403 Forbidden`: El usuario intenta crear en otra área o su cuenta no tiene acceso activo al CMS.
   * `409 Conflict`: El `slug` ya existe (`code: "duplicate_slug"`).
 
 ---
@@ -276,7 +276,7 @@ Obtiene el detalle de un evento específico validando formato UUID y pertenencia
 
 Actualiza campos editables de un evento y registra `'update'` con `changed_fields` en `cms_audit_logs`. No admite cambiar `status` (usar `/status`).
 
-* **Restricción para delegados:** Un `delegate` recibe `403 Forbidden` si el evento ya se encuentra en `'published'` o `'archived'`.
+* **Permisos por área:** Un `delegate` puede editar eventos en cualquier estado dentro de su propio `area_scope`, pero recibe `403 Forbidden` al intentar editar eventos de otra área o moverlos fuera de su `area_scope`.
 * **Respuestas:** `200 OK` (`{ "data": { ...eventoActualizado } }`), `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `409 Conflict`.
 
 ---

@@ -226,10 +226,6 @@ BEGIN
             v_actor.area_scope, v_target_area;
     END IF;
 
-    IF v_actor.role = 'delegate' AND v_target_status NOT IN ('draft', 'pending_review') THEN
-        RAISE EXCEPTION 'forbidden: Un delegado solo puede crear eventos en estado draft o pending_review.';
-    END IF;
-
     INSERT INTO public.cms_events (
         slug,
         title,
@@ -366,10 +362,6 @@ BEGIN
             v_actor.area_scope, p_patch->>'area_scope';
     END IF;
 
-    IF v_actor.role = 'delegate' AND v_current.status NOT IN ('draft', 'pending_review') THEN
-        RAISE EXCEPTION 'forbidden: Un delegado no puede editar un evento que ya está publicado o archivado.';
-    END IF;
-
     IF v_current.status IS DISTINCT FROM p_expected_status THEN
         RAISE EXCEPTION 'status_conflict: El estado del evento cambió concurrentemente.';
     END IF;
@@ -476,12 +468,6 @@ BEGIN
     IF v_actor.area_scope <> 'ALL' AND v_current.area_scope IS DISTINCT FROM v_actor.area_scope THEN
         RAISE EXCEPTION 'forbidden: Tu cuenta (%) no tiene permisos sobre eventos del área %.',
             v_actor.area_scope, v_current.area_scope;
-    END IF;
-
-    IF v_actor.role = 'delegate'
-       AND (v_current.status NOT IN ('draft', 'pending_review')
-            OR p_next_status NOT IN ('draft', 'pending_review')) THEN
-        RAISE EXCEPTION 'forbidden: Un delegado no tiene permisos para realizar esta transición editorial.';
     END IF;
 
     IF v_current.status IS DISTINCT FROM p_expected_status THEN
@@ -650,10 +636,6 @@ CREATE POLICY "Insercion de auditoria CMS para personal activo"
             WHERE cms_audit_logs.actor_id = ca.user_id
               AND lower(cms_audit_logs.actor_email) = ca.email
               AND (ca.area_scope = 'ALL' OR ca.area_scope = cms_audit_logs.area_scope)
-              AND (
-                  ca.role <> 'delegate'
-                  OR cms_audit_logs.action IN ('create', 'update', 'submit_review', 'reject_to_draft')
-              )
         )
     );
 

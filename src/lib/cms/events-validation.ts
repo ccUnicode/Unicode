@@ -736,29 +736,16 @@ export function resolveEditorialTransition(
   fromStatus: CmsContentStatus,
   toStatus: CmsContentStatus,
 ): CmsAuditAction {
+  if (!actor.is_active) {
+    throw new CmsError('forbidden', 'Tu cuenta no tiene acceso activo al CMS.', 403);
+  }
+
   if (fromStatus === toStatus) {
     throw new CmsError(
       'invalid_transition',
       `El evento ya se encuentra en estado '${toStatus}'.`,
       400,
     );
-  }
-
-  if (actor.role === 'delegate') {
-    if (fromStatus === 'published' || fromStatus === 'archived') {
-      throw new CmsError(
-        'forbidden',
-        'Un delegado no puede modificar ni cambiar el estado de un evento publicado o archivado.',
-        403,
-      );
-    }
-    if (toStatus === 'published' || toStatus === 'archived') {
-      throw new CmsError(
-        'forbidden',
-        'Un delegado no tiene permisos para publicar o archivar eventos; envíalo a revisión (pending_review).',
-        403,
-      );
-    }
   }
 
   if (!ALLOWED_STATUS_TRANSITIONS[fromStatus].includes(toStatus)) {
