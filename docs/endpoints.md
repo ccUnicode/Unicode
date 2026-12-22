@@ -158,152 +158,173 @@ Retorna la lista de postulantes registrados con opciones de filtrado y ordenamie
 
 ---
 
-## 5. CMS Unicode — Eventos (`/api/cms/events`)
+## 5. Arquitectura de Clientes Supabase en Astro SSR
 
-Conjunto de endpoints SSR (`export const prerender = false`) para administrar el módulo de Eventos y Novedades (`public.cms_events`) con auditoría automática en `public.cms_audit_logs`.
+Para garantizar seguridad absoluta, rendimiento y trazabilidad en las operaciones del CMS, la plataforma implementa una separación estricta entre clientes de Supabase según el contexto de ejecución:
 
-### Autenticación y Matriz de Permisos
-* **Autenticación:** Requiere sesión válida de Supabase Auth mediante cabecera `Authorization: Bearer <jwt>` (o cookie `cms-access-token` / `sb-access-token`) vinculada a un registro activo en `public.cms_user_permissions`.
-* **Flujo editorial dual por rol y `area_scope`:**
+| Cliente | Credencial Utilizada | Ámbito de Ejecución | Propósito y Reglas RLS |
+| :--- | :--- | :--- | :--- |
+| **`getCmsServiceClient()` / `getCmsAdminClient()` (`service_role`)** | `SUPABASE_SERVICE_ROLE_KEY` | **Exclusivamente Servidor** (Endpoints `/api/cms/*`, SSR Frontmatter en rutas administrativas protegidas). | Omite RLS para ejecutar mutaciones validadas por middleware, escribir en `cms_audit_logs`, actualizar `recruitment_config` e interactuar con el bucket `cms-media`. **Estrictamente prohibido exponerlo al cliente.** |
+| **Cliente Autenticado (Sesión CMS)** | JWT de usuario autenticado / Cookies HTTP-Only | Servidor (Astro Middleware / `Astro.locals.user`). | Asocia la identidad del usuario (`id`, `email`, `role`, `dbRole`, `areaScope`, `canPublish`) para validar autorizaciones antes de ejecutar cualquier mutación en el backend. |
+| **`getCmsAnonClient()` / `getCmsPublicClient()` (Cliente Anónimo)** | `PUBLIC_SUPABASE_ANON_KEY` | Servidor (Vistas públicas SSR) y Cliente (Landing pública). | Sujeto a **RLS estricto**: solo permite operaciones `SELECT` sobre registros con estado editorial `status = 'published'`, garantizando que borradores o contenidos en revisión nunca sean accesibles. |
+
+---
+
+## 6. Endpoints Internos del CMS (`/api/cms/*`)
+
+Todos los endpoints administrativos requieren autenticación mediante sesión válida resuelta por `src/middleware.ts` (`Astro.locals.user`) o cabecera `Authorization: Bearer <jwt>`, y emiten cabeceras de prevención de caché:
+```http
+Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+Pragma: no-cache
+Expires: 0
+```
+
+### 6.0. Autenticación y Sesión del CMS (`/api/cms/auth/*`)
+
+Endpoints dedicados al inicio, cierre y consulta de la sesión administrativa mediante Supabase Auth y cookies HTTP-Only seguras (`sb-access-token` y `sb-refresh-token`).
+
+#### 6.0.1. `POST /api/cms/auth/login`
+Autentica a un usuario con credenciales oficiales en Supabase Auth y valida que posea permisos activos en `cms_user_permissions`.
+
+*   **Autenticación**: Pública (Acceso libre para inicio de sesión).
+*   **Cabeceras Requeridas**: `Content-Type: application/json`
+*   **Cuerpo de la Petición (JSON)**:
+    ```json
+    {
+      "email": "director.id@ccunicode.org",
+      "password": "Password123!"
+    }
+    ```
+*   **Cookies Establecidas**:
+    *   `sb-access-token`: JWT de acceso de Supabase (HTTP-Only, Secure en producción, SameSite=Lax, Max-Age=7 días).
+    *   `sb-refresh-token`: Token de refresco de sesión (HTTP-Only, Secure en producción, SameSite=Lax, Max-Age=7 días).
+*   **Respuesta 200 OK**:
+    ```json
+    {
+      "success": true,
+      "data": {
+        "user": {
+          "id": "e3b0c442-98fc-1c14-9afb-4c2dd84f3c95",
+          "email": "director.id@ccunicode.org",
+          "role": "approver",
+          "dbRole": "director",
+          "areaScope": "ID",
+          "canPublish": true
+        }
+      },
+      "meta": { "timestamp": "2026-11-23T12:00:00.000Z" }
+    }
+    ```
+*   **Respuesta 401 Unauthorized**:
+    ```json
+    {
+      "success": false,
+      "error": {
+        "code": "UNAUTHORIZED",
+        "message": "Credenciales inválidas o cuenta sin permisos activos en el CMS.",
+        "details": null
+      },
+      "meta": { "timestamp": "2026-11-23T12:00:00.000Z" }
+    }
+    ```
+
+#### 6.0.2. `POST /api/cms/auth/logout`
+Cierra la sesión activa en Supabase Auth e invalida y elimina las cookies HTTP-Only.
+
+*   **Autenticación**: Pública / Opcional.
+*   **Respuesta 200 OK**: `{ "success": true, "data": { "message": "Sesión finalizada correctamente." }, "meta": { "timestamp": "..." } }`
+
+#### 6.0.3. `GET /api/cms/auth/me`
+Retorna los datos de identidad y permisos del usuario actualmente autenticado (derivado de `Astro.locals.user`).
+
+*   **Autenticación**: Obligatoria (Requiere cookie de sesión válida).
+*   **Respuesta 200 OK**: `{ "success": true, "data": { "user": { ... } }, "meta": { "timestamp": "..." } }`
+*   **Respuesta 401 Unauthorized**: No hay ninguna sesión activa en el CMS.
+
+---
+
+### 6.1. CMS Unicode — Eventos (`/api/cms/events`) — Implementado (CMS-13)
+
+Conjunto de endpoints SSR (`export const prerender = false`) para administrar el módulo de Eventos y Novedades (`public.cms_events`) con auditoría atómica en `public.cms_audit_logs`.
+
+#### Matriz de Permisos de Eventos
+* **Autenticación:** Reutiliza `Astro.locals.user` inyectado por `src/middleware.ts` (#187) — evitando releer cookies vencidas tras una renovación automática — con fallback a `Authorization: Bearer <jwt>` o cookie `sb-access-token` / `cms-access-token` cuando se invoca fuera del middleware.
+* **Flujo editorial por rol y `area_scope`:**
   * `admin` (`ALL`): Acceso total en todas las áreas (`GET`, `POST`, `PATCH`, `/status`, `DELETE`).
   * `dcc` (`ALL`): Crea, edita, publica directamente (1 paso) y archiva en todas las áreas. No puede eliminar definitivamente (`DELETE`).
   * `director` (`<AREA>`): Crea, edita, publica directamente (1 paso), aprueba (`pending_review` → `published`), devuelve a borrador (`pending_review` → `draft`) y archiva únicamente dentro de su `area_scope`.
   * `delegate` (`<AREA>`): Crea, edita, publica directamente (1 paso), archiva y restaura dentro de su propio `area_scope`, además de poder usar `'draft'` o `'pending_review'` de forma opcional. Todo cambio queda registrado con su `actor_id` y `actor_email` en `cms_audit_logs` (y `reviewed_by` + `published_at` al publicar). Recibe `403 Forbidden` si intenta acceder/mutar otra área o eliminar definitivamente (`DELETE`).
 
----
-
-### 5.1 `GET /api/cms/events`
-
+#### 6.1.1. `GET /api/cms/events`
 Lista eventos paginados filtrando automáticamente por el `area_scope` del actor cuando su rol es `director` o `delegate`.
 
-* **Parámetros de Consulta (Query Params):**
-  * `status` (`draft | pending_review | published | archived`) — Opcional.
-  * `category` (`Hackathon | Workshop | Charla | Competencia | Panel | Integración | Social | Clase | Summit`) — Opcional.
-  * `area_scope` (`ALL | ID | ACD | GTH | RRPP | DCC | LGE | FIN`) — Opcional (para `director`/`delegate`, si difiere de su área retorna `403`).
-  * `is_featured` (`true | false`) — Opcional.
-  * `search` (`string`, máx. 120 caracteres) — Filtra por coincidencia parcial en `title`, `slug` o `speaker`.
-  * `page` (`integer >= 1`, default `1`) y `pageSize` (`integer 1..100`, default `20`).
-* **Respuesta `200 OK`:**
-  ```json
-  {
-    "data": [
-      {
-        "id": "550e8400-e29b-41d4-a716-446655440000",
-        "slug": "tech-day-2026",
-        "title": "Tech Day",
-        "summary": "IA, Data y Cloud en la industria",
-        "description": "Jornada técnica con expertos en IA e infraestructura cloud.",
-        "event_date": "2026-04-18T14:30:00.000Z",
-        "end_date": "2026-04-18T18:00:00.000Z",
-        "display_date": "18 Abr 2026",
-        "time_range": "9:30 AM – 1:00 PM",
-        "location": "Auditorio CTIC – UNI",
-        "category": "Charla",
-        "area_scope": "ALL",
-        "speaker": "Arturo Ospina, Jhonatan Morgan",
-        "speaker_image_url": "/mascota/mascota-unicode-fondo-individual.webp",
-        "thumbnail_url": "/projects/thumbnails/techday-thumbnail.webp",
-        "background_image_url": "/convocatoria-bg.webp",
-        "external_url": "https://luma.com/mevizytu",
-        "attendees_count": 60,
-        "highlights": ["IA", "Data", "Cloud"],
-        "is_featured": true,
-        "status": "published",
-        "created_by": "10000000-0000-4000-8000-000000000002",
-        "reviewed_by": "10000000-0000-4000-8000-000000000002",
-        "published_at": "2026-04-01T15:00:00.000Z",
-        "created_at": "2026-04-01T15:00:00.000Z",
-        "updated_at": "2026-04-01T15:00:00.000Z"
-      }
-    ],
-    "pagination": {
-      "page": 1,
-      "pageSize": 20,
-      "total": 1,
-      "totalPages": 1
-    }
-  }
-  ```
+* **Query Params:** `status`, `category` (`Hackathon | Workshop | Charla | Competencia | Panel | Integración | Social | Clase | Summit`), `area_scope`, `is_featured` (`true | false`), `search` (máx. 120 chars), `page` (`>= 1`, default `1`), `pageSize` (`1..100`, default `20`).
+* **Respuesta `200 OK`:** `{ "data": [ ...CmsEventRow ], "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 } }`
 
----
-
-### 5.2 `POST /api/cms/events`
-
+#### 6.1.2. `POST /api/cms/events`
 Crea un nuevo evento y registra la acción `'create'` en `cms_audit_logs`. Si `slug` no se envía, se autogenera en formato `kebab-case` desde `title`.
 
-* **Cabeceras Requeridas:** `Authorization: Bearer <jwt>`, `Content-Type: application/json`
-* **Cuerpo de la Petición (JSON):**
-  ```json
-  {
-    "title": "Workshop Astro + Supabase",
-    "slug": "workshop-astro-supabase",
-    "summary": "Construyendo SSR rápido con PostgreSQL RLS",
-    "description": "Taller práctico dirigido a estudiantes interesados en desarrollo web moderno.",
-    "event_date": "2026-12-10T18:00:00-05:00",
-    "end_date": "2026-12-10T20:00:00-05:00",
-    "display_date": "10 Dic 2026",
-    "time_range": "6:00 PM – 8:00 PM",
-    "location": "Laboratorio FIIS - UNI",
-    "category": "Workshop",
-    "area_scope": "ID",
-    "speaker": "Equipo ID UNICODE",
-    "thumbnail_url": "/events/workshop-astro.webp",
-    "external_url": "https://lu.ma/unicode-astro",
-    "attendees_count": 0,
-    "highlights": ["Astro", "Supabase"],
-    "is_featured": false,
-    "status": "draft"
-  }
-  ```
 * **Respuestas:**
   * `201 Created`: `{ "data": { ...eventoCreado } }`
-  * `400 Bad Request`: Campos obligatorios faltantes, categoría o área inválida, `end_date < event_date` o URL insegura (`javascript:`, `data:`, `//...`).
-  * `401 Unauthorized`: Token ausente, inválido o expirado.
+  * `400 Bad Request`: Campos obligatorios faltantes, categoría/área inválida, `end_date < event_date` o URL insegura.
+  * `401 Unauthorized`: Sesión ausente, inválida o expirada.
   * `403 Forbidden`: El usuario intenta crear en otra área o su cuenta no tiene acceso activo al CMS.
   * `409 Conflict`: El `slug` ya existe (`code: "duplicate_slug"`).
 
----
-
-### 5.3 `GET /api/cms/events/:id`
-
+#### 6.1.3. `GET /api/cms/events/:id`
 Obtiene el detalle de un evento específico validando formato UUID y pertenencia a `area_scope`.
+* **Respuestas:** `200 OK`, `400 Bad Request` (`invalid_id`), `401 Unauthorized`, `403 Forbidden`, `404 Not Found`.
 
-* **Respuestas:** `200 OK` (`{ "data": { ...evento } }`), `400 Bad Request` (`invalid_id`), `401 Unauthorized`, `403 Forbidden`, `404 Not Found`.
-
----
-
-### 5.4 `PATCH /api/cms/events/:id`
-
+#### 6.1.4. `PATCH /api/cms/events/:id`
 Actualiza campos editables de un evento y registra `'update'` con `changed_fields` en `cms_audit_logs`. No admite cambiar `status` (usar `/status`).
-
 * **Permisos por área:** Un `delegate` puede editar eventos en cualquier estado dentro de su propio `area_scope`, pero recibe `403 Forbidden` al intentar editar eventos de otra área o moverlos fuera de su `area_scope`.
-* **Respuestas:** `200 OK` (`{ "data": { ...eventoActualizado } }`), `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `409 Conflict`.
+* **Respuestas:** `200 OK`, `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `409 Conflict`.
 
----
-
-### 5.5 `DELETE /api/cms/events/:id`
-
+#### 6.1.5. `DELETE /api/cms/events/:id`
 Elimina definitivamente un evento y deja traza en `cms_audit_logs` (`metadata.operation = "hard_delete"`). **Exclusivo para el rol `admin` (`area_scope = 'ALL'`).**
+* **Respuestas:** `200 OK` (`{ "deleted": true, "id": "..." }`), `401 Unauthorized`, `403 Forbidden`, `404 Not Found`.
 
-* **Respuestas:**
-  * `200 OK`: `{ "deleted": true, "id": "550e8400-e29b-41d4-a716-446655440000" }`
-  * `401 Unauthorized` | `403 Forbidden` | `404 Not Found`
+#### 6.1.6. `PATCH /api/cms/events/:id/status`
+Ejecuta una transición del ciclo de vida editorial (`draft`, `pending_review`, `published`, `archived`) validando el flujo editorial y registrando la acción (`submit_review`, `approve_publish`, `reject_to_draft`, `archive`, `restore`) en `cms_audit_logs`.
+* **Cuerpo de la Petición (JSON):** `{ "status": "published", "review_comment": "Aprobado por Dirección de ID." }`
+* **Respuestas:** `200 OK` (asigna automáticamente `reviewed_by` y `published_at` al publicar), `400 Bad Request` (`invalid_transition`), `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `409 Conflict`.
 
 ---
 
-### 5.6 `PATCH /api/cms/events/:id/status`
+### 6.2. `GET /api/cms/call-config` *(planificado)*
+Obtiene los parámetros públicos de la vista `/call` desde `recruitment_config.settings`.
 
-Ejecuta una transición del ciclo de vida editorial (`draft`, `pending_review`, `published`, `archived`) validando el flujo dual y registrando la acción (`submit_review`, `approve_publish`, `reject_to_draft`, `archive`, `restore`) en `cms_audit_logs`.
+*   **Autenticación**: Obligatoria (`admin` o `area_scope: 'GTH'`).
+*   **Respuesta 200 OK**: `{ "success": true, "data": { "revision": 4, "settings": { ... } } }`
 
-* **Cuerpo de la Petición (JSON):**
-  ```json
-  {
-    "status": "published",
-    "review_comment": "Aprobado por Dirección de ID."
-  }
-  ```
-* **Respuestas:**
-  * `200 OK`: `{ "data": { ...eventoActualizado } }` (asigna automáticamente `reviewed_by` y `published_at` al aprobar a `'published'`).
-  * `400 Bad Request`: Estado destino inválido o igual al estado actual (`code: "invalid_transition"`).
-  * `401 Unauthorized` | `403 Forbidden` | `404 Not Found`
+### 6.3. `PUT /api/cms/call-config` *(planificado)*
+Actualiza atómicamente los parámetros públicos de Convocatoria con control de concurrencia optimista (`expectedRevision` → `409 Conflict` si difiere) y auditoría en `recruitment_config_events`.
+
+### 6.4. `POST /api/cms/media/upload` *(planificado)*
+Genera una URL firmada o sube un archivo multimedia (`WebP`, `PNG`, `JPG`, `SVG`, máx. `3 MB`) al bucket `cms-media` de Supabase Storage.
+
+---
+
+## 7. Estrategia de Caché SWR e Invalidación
+
+Las rutas públicas dinámicas alimentadas por el CMS (`/events`, `/call`) aplican `Cache-Control: public, s-maxage=60, stale-while-revalidate=600` e invalidación bajo demanda por etiqueta (`cms:events`, `cms:call-config`) tras mutaciones editoriales.
+
+---
+
+## 8. Estrategia de Resiliencia, Fallback y Gestión de Errores
+
+Si Supabase experimenta indisponibilidad temporal, las vistas públicas envueltas con `withFallback()` degradan a los datos estáticos de respaldo (`getEventsFallback()` / `getCallConfigFallback()`), manteniendo respuestas `200 OK` sin exponer pantallas de error `500`.
+
+### Catálogo de Códigos de Error Estandarizados
+
+| Código de Error | HTTP Status | Causa Típica |
+| :--- | :---: | :--- |
+| `UNAUTHORIZED` / `unauthorized` | 401 | Sesión inexistente o token JWT expirado. |
+| `FORBIDDEN_AREA` / `forbidden` | 403 | Acceso/mutación fuera del `area_scope` o sin privilegios. |
+| `INVALID_STATUS_TRANSITION` / `invalid_transition` | 400 | Transición editorial no permitida por la matriz de estados. |
+| `NOT_FOUND` / `not_found` | 404 | Recurso inexistente. |
+| `CONCURRENCY_CONFLICT` / `status_conflict` / `duplicate_slug` | 409 | Conflicto de concurrencia o `slug` duplicado. |
+| `VALIDATION_ERROR` / `validation_error` | 400 / 422 | Payload con campos faltantes o formato inválido. |
+| `STORAGE_ERROR` | 502 | Fallo al subir o firmar archivos en Storage. |
+| `INTERNAL_ERROR` / `database_error` | 500 | Error interno del servidor o base de datos. |
 

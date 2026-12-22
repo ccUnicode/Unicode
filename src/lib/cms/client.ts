@@ -1,6 +1,7 @@
 /**
  * Clientes Supabase perezosos y helpers de respuesta JSON unificados para el CMS Unicode.
- * Alineado con `#187` (CMS-10) sin instanciar clientes en tiempo de importación.
+ * Unifica `#187` (CMS-10: `getCmsAdminClient`, `getCmsPublicClient`, `cmsResponse`, `cmsError`)
+ * con los clientes estrictos de CMS-13 (`getCmsServiceClient`, `getCmsAnonClient`).
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { CMS_CACHE_HEADERS, type CmsApiResponse } from '../../types/cms';
@@ -25,6 +26,10 @@ function getSupabaseUrl(): string {
   return url;
 }
 
+/**
+ * Cliente Supabase administrativo (`service_role`), instanciado de forma perezosa.
+ * NUNCA debe exponerse al navegador.
+ */
 export function getCmsServiceClient(): SupabaseClient {
   const url = getSupabaseUrl();
   const serviceKey = readEnv('SUPABASE_SERVICE_ROLE_KEY');
@@ -41,6 +46,9 @@ export function getCmsServiceClient(): SupabaseClient {
   return serviceClient;
 }
 
+/**
+ * Cliente Supabase público (`anon`), sujeto a RLS estricto.
+ */
 export function getCmsAnonClient(): SupabaseClient {
   const url = getSupabaseUrl();
   const anonKey = readEnv('PUBLIC_SUPABASE_ANON_KEY') || readEnv('SUPABASE_ANON_KEY');
@@ -67,7 +75,9 @@ export function getCmsPublicClient(): SupabaseClient {
   return getCmsAnonClient();
 }
 
-/** Construye una respuesta HTTP JSON estándar compatible con CMS-10 (#187). */
+/**
+ * Construye una respuesta HTTP JSON estándar para endpoints del CMS.
+ */
 export function cmsResponse<T>(
   data: T,
   status = 200,
@@ -95,7 +105,9 @@ export function cmsResponse<T>(
   });
 }
 
-/** Construye una respuesta HTTP JSON de error compatible con CMS-10 (#187). */
+/**
+ * Construye una respuesta HTTP JSON de error estandarizada para endpoints del CMS.
+ */
 export function cmsError(
   code: string,
   message: string,
