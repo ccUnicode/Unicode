@@ -628,6 +628,62 @@ test('delegate can publish and update directly within own area_scope, remains bl
     idEventId,
   ]);
   assert.equal(idStillExists.rows[0].status, 'published');
+
+  // 9. Verificar que Proyectos, Directiva y Alianzas también auditaron automáticamente en la misma operación
+  const projectAudit = await db.query(
+    `SELECT action, from_status, to_status, actor_id, actor_email, metadata->>'source' AS source
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_projects' AND entity_id = $1 AND metadata->>'source' = 'direct_table_write'
+     ORDER BY created_at ASC, id ASC`,
+    [projectId.rows[0].id],
+  );
+  assert.deepEqual(
+    projectAudit.rows.map((r) => [r.action, r.from_status, r.to_status, r.actor_id, r.actor_email]),
+    [
+      ['create', null, 'published', USERS.delegateId.id, USERS.delegateId.email],
+      ['archive', 'published', 'archived', USERS.delegateId.id, USERS.delegateId.email],
+      ['approve_publish', 'archived', 'published', USERS.delegateId.id, USERS.delegateId.email],
+    ],
+  );
+
+  const boardAudit = await db.query(
+    `SELECT action, from_status, to_status, actor_id, actor_email
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_board_members' AND entity_id = $1
+     ORDER BY created_at ASC, id ASC`,
+    [leadMember.rows[0].id],
+  );
+  assert.deepEqual(
+    boardAudit.rows.map((r) => [r.action, r.from_status, r.to_status, r.actor_id, r.actor_email]),
+    [
+      ['create', null, 'published', USERS.delegateId.id, USERS.delegateId.email],
+      ['reject_to_draft', 'published', 'draft', USERS.delegateId.id, USERS.delegateId.email],
+      ['approve_publish', 'draft', 'published', USERS.delegateId.id, USERS.delegateId.email],
+    ],
+  );
+
+  const allianceAudit = await db.query(
+    `SELECT action, from_status, to_status, actor_id, actor_email, area_scope
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_alliances' AND entity_id = $1
+     ORDER BY created_at ASC, id ASC`,
+    [alliance.rows[0].id],
+  );
+  assert.deepEqual(
+    allianceAudit.rows.map((r) => [
+      r.action,
+      r.from_status,
+      r.to_status,
+      r.actor_id,
+      r.actor_email,
+      r.area_scope,
+    ]),
+    [
+      ['create', null, 'published', delegateRrpp.id, delegateRrpp.email, 'RRPP'],
+      ['archive', 'published', 'archived', delegateRrpp.id, delegateRrpp.email, 'RRPP'],
+      ['approve_publish', 'archived', 'published', delegateRrpp.id, delegateRrpp.email, 'RRPP'],
+    ],
+  );
 });
 
 test('RPC suppression avoids duplicate audit rows when service_role carries a sub claim and still blocks authenticated SET bypass', async (t) => {

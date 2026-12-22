@@ -121,6 +121,10 @@ En el proyecto de Supabase en producción coexisten la tabla histórica de postu
 | **Director de Área (`director`)** | `'<AREA>'` (`ID`, `ACD`, `GTH`, `RRPP`, `DCC`, `LGE`, `FIN`) | **1 paso** + **Aprobador** | Crea, edita, publica y archiva directamente dentro de su área; aprueba (`pending_review` → `published`) o devuelve a borrador (`pending_review` → `draft`) los envíos opcionales a revisión de su delegado. |
 | **Delegado de Área (`delegate`)** | `'<AREA>'` (`ID`, `ACD`, `GTH`, `RRPP`, `DCC`, `LGE`, `FIN`) | **1 paso** (o `pending_review` opcional) | Una vez designado por un Director, crea, edita, publica (`published`) y archiva directamente dentro de su propio `area_scope`, o envía opcionalmente a `pending_review`. Todo cambio registra quién publicó en `cms_audit_logs`. Sigue bloqueado para otras áreas y para `DELETE` (solo `admin`). |
 
+> **Alcance del acuerdo de Dirección y cobertura de auditoría:**
+> - **Módulos y acciones habilitadas para `delegate` (por área):** publicación directa, edición, archivo y restauración (además de `pending_review` opcional) en `cms_events` (su `area_scope`), `cms_projects` (su `area_scope`), `cms_alliances` (solo `area_scope = 'RRPP'`) y `cms_board_members` (su `area_scope` y solo `member_type IN ('director', 'lead')`). `cms_news`, `cms_metrics` y `member_type = 'president'` siguen exclusivos de `admin`/`dcc`, y `DELETE` sigue exclusivo de `admin`.
+> - **Auditoría en la misma operación (`cms_audit_logs`):** todas las tablas editoriales (`cms_events`, `cms_projects`, `cms_news`, `cms_alliances`, `cms_metrics`, `cms_board_members`) cuentan con trigger `AFTER INSERT OR UPDATE OR DELETE` en `20261122_cms_core.sql` que registra automáticamente el actor real (`actor_id`, `actor_email`) y la transición en `cms_audit_logs` dentro de la misma transacción; `cms_events` dispone además de las 4 RPCs atómicas (`cms_event_create`, `cms_event_update`, `cms_event_transition_status`, `cms_event_delete`).
+
 ---
 
 ## 7. Diagrama Entidad-Relación (`cms_*` y Tablas Articuladas)
