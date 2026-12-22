@@ -26,6 +26,10 @@ const cmsMigrationSql = await readFile(
   new URL('../supabase/migrations/20261122_cms_core.sql', import.meta.url),
   'utf8',
 );
+const cmsIncrementalMigrationSql = await readFile(
+  new URL('../supabase/migrations/20261124_cms_events_rpc_and_audit_hardening.sql', import.meta.url),
+  'utf8',
+);
 
 const ACTORS = {
   admin: {
@@ -107,6 +111,7 @@ async function createPgliteEditorialHarness(t) {
     CREATE ROLE service_role BYPASSRLS;
   `);
   await db.exec(cmsMigrationSql);
+  await db.exec(cmsIncrementalMigrationSql);
 
   for (const actor of Object.values(ACTORS)) {
     await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [

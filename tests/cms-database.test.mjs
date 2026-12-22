@@ -278,3 +278,62 @@ test('event RPCs derive actor_email from cms_user_permissions and validate trans
     { action: 'submit_review', actor_email: USERS.delegateId.email, role: 'delegate' },
   ]);
 });
+
+test('direct same-status event updates are audited once with real session actor and RPC update does not duplicate', async (t) => {
+  const db = await createCmsDb(t);
+
+  await asAuthenticated(db, USERS.delegateId.id);
+  const created = await db.query(
+    `INSERT INTO public.cms_events
+      (slug, title, description, event_date, location, category, area_scope, thumbnail_url, status)
+     VALUES ('evento-edicion-directa', 'Título Inicial', 'Descripción', now(), 'FIIS', 'Workshop', 'ID', '/img.webp', 'draft')
+     RETURNING id`,
+  );
+  const eventId = created.rows[0].id;
+
+  // Edición directa conservando el mismo estado ('draft')
+  await db.query(
+    "UPDATE public.cms_events SET title = 'Título Editado Directo' WHERE id = $1",
+    [eventId],
+  );
+  await resetSession(db);
+
+  // Actualización mediante RPC en el mismo estado ('draft') no debe duplicar la fila 'update'
+  await db.query(
+    "SELECT public.cms_event_update($1::uuid, 'draft', $2::jsonb, $3::uuid, $4::text, ARRAY['title']::text[])",
+    [
+      eventId,
+      JSON.stringify({ title: 'Título Editado RPC' }),
+      USERS.delegateId.id,
+      USERS.delegateId.email,
+    ],
+  );
+
+  const logs = await db.query(
+    `SELECT action, from_status, to_status, actor_id, actor_email, metadata->>'title' AS title, metadata->>'source' AS source
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_events' AND entity_id = $1 AND action = 'update'
+     ORDER BY created_at ASC, id ASC`,
+    [eventId],
+  );
+  assert.deepEqual(logs.rows, [
+    {
+      action: 'update',
+      from_status: 'draft',
+      to_status: 'draft',
+      actor_id: USERS.delegateId.id,
+      actor_email: USERS.delegateId.email,
+      title: 'Título Editado Directo',
+      source: 'direct_table_write',
+    },
+    {
+      action: 'update',
+      from_status: 'draft',
+      to_status: 'draft',
+      actor_id: USERS.delegateId.id,
+      actor_email: USERS.delegateId.email,
+      title: 'Título Editado RPC',
+      source: null,
+    },
+  ]);
+});
