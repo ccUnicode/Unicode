@@ -1,0 +1,25 @@
+---
+export const prerender = false;
+
+import CmsEventForm from '../../../components/cms/CmsEventForm.astro';
+import CmsLayout from '../../../layouts/CmsLayout.astro';
+
+const user = Astro.locals.user;
+const eventId = Astro.params.id ?? '';
+
+if (!user) {
+  return Astro.redirect(`/admin/login?redirect=/admin/events/${encodeURIComponent(eventId)}`);
+}
+
+if (!eventId) {
+  return Astro.redirect('/admin/events');
+}
+---
+
+<CmsLayout
+  title="Editar Evento"
+  subtitle="Actualiza la ficha, banner y estado editorial del evento"
+  user={user}
+>
+  <CmsEventForm mode="edit" user={user} eventId={eventId} />
+</CmsLayout>

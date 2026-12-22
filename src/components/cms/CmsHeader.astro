@@ -1,0 +1,95 @@
+---
+import { getCmsUserDisplayMeta } from '../../lib/cms/navigation';
+import type { CmsSessionUser } from '../../types/cms';
+
+interface Props {
+  user: CmsSessionUser;
+  title: string;
+  subtitle?: string;
+  pendingCount?: number;
+}
+
+const { user, title, subtitle, pendingCount = 0 } = Astro.props;
+const meta = getCmsUserDisplayMeta(user);
+const userInitials = user.email.slice(0, 2).toUpperCase();
+---
+
+<header
+  class="sticky top-0 z-30 h-16 px-4 sm:px-6 bg-[#050505]/90 backdrop-blur-md border-b border-zinc-800/90 flex items-center justify-between gap-4 shrink-0"
+>
+  <div class="flex items-center gap-3 min-w-0">
+    <button
+      type="button"
+      data-cms-sidebar-open
+      aria-label="Abrir menú de navegación"
+      aria-controls="cms-sidebar"
+      aria-expanded="false"
+      class="lg:hidden p-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-700 transition-colors cursor-pointer shrink-0"
+    >
+      <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+      </svg>
+    </button>
+
+    <div class="min-w-0">
+      <h1 class="text-base sm:text-lg font-bold text-white truncate">{title}</h1>
+      {subtitle && <p class="text-xs text-zinc-400 truncate hidden sm:block">{subtitle}</p>}
+    </div>
+  </div>
+
+  <div class="flex items-center gap-2.5 sm:gap-3 shrink-0">
+    {
+      Astro.slots.has('actions') && (
+        <div class="hidden sm:flex items-center gap-2">
+          <slot name="actions" />
+        </div>
+      )
+    }
+
+    {
+      meta.canPublishDirect && pendingCount > 0 && (
+        <a
+          href="/admin/cms/pending"
+          title="Ir a bandeja de pendientes de aprobación"
+          class="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 transition-colors"
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" aria-hidden="true"></span>
+          <span>{pendingCount} pendiente{pendingCount === 1 ? '' : 's'}</span>
+        </a>
+      )
+    }
+
+    <div
+      class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0F0F0F] border border-zinc-800 text-xs"
+      title={`${meta.roleLabel} — ${meta.areaLabel}`}
+    >
+      <span class="font-semibold text-zinc-200">{meta.roleLabel}</span>
+      <span class="text-zinc-600" aria-hidden="true">•</span>
+      <span class="font-bold text-unicode">{user.areaScope}</span>
+    </div>
+
+    <div
+      class="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-full bg-[#0F0F0F] border border-zinc-800"
+      title={user.email}
+    >
+      <span
+        class="w-7 h-7 rounded-full bg-unicode/15 border border-unicode/40 text-unicode text-xs font-bold flex items-center justify-center shrink-0"
+      >
+        {userInitials}
+      </span>
+      <span class="hidden md:inline text-xs text-zinc-300 max-w-36 truncate">{user.email}</span>
+    </div>
+
+    <button
+      type="button"
+      data-cms-logout
+      aria-label="Cerrar sesión"
+      title="Cerrar sesión"
+      class="p-2 rounded-xl bg-[#0F0F0F] border border-zinc-800 text-zinc-400 hover:text-red-400 hover:border-red-500/40 transition-colors cursor-pointer"
+    >
+      <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+      </svg>
+    </button>
+  </div>
+</header>
