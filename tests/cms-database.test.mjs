@@ -337,3 +337,295 @@ test('direct same-status event updates are audited once with real session actor 
     },
   ]);
 });
+
+test('delegate can publish and update directly within own area_scope, remains blocked in other areas and on DELETE, and logs publisher in cms_audit_logs', async (t) => {
+  const db = await createCmsDb(t);
+
+  const delegateRrpp = {
+    id: '30000000-0000-4000-8000-000000000005',
+    email: 'delegado.rrpp.db@ccunicode.org',
+  };
+  await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [
+    delegateRrpp.id,
+    delegateRrpp.email,
+  ]);
+  await db.query(
+    "INSERT INTO public.cms_user_permissions (user_id, email, role, area_scope, is_active) VALUES ($1, $2, 'delegate', 'RRPP', true)",
+    [delegateRrpp.id, delegateRrpp.email],
+  );
+
+  // Admin seeds an event in ACD to test cross-area UPDATE protection
+  await asAuthenticated(db, USERS.admin.id);
+  const acdEvent = await db.query(
+    `INSERT INTO public.cms_events
+      (slug, title, description, event_date, location, category, area_scope, thumbnail_url, status)
+     VALUES ('evento-acd-protegido', 'Evento ACD Original', 'Descripción', now(), 'FIIS', 'Charla', 'ACD', '/img.webp', 'draft')
+     RETURNING id`,
+  );
+  const acdEventId = acdEvent.rows[0].id;
+  await resetSession(db);
+
+  // 1. Delegado ID publica y actualiza directamente en cms_events dentro de ID
+  await asAuthenticated(db, USERS.delegateId.id);
+  const createdId = await db.query(
+    `INSERT INTO public.cms_events
+      (slug, title, description, event_date, location, category, area_scope, thumbnail_url, status)
+     VALUES ('evento-delegado-id-pub', 'Evento Delegado ID', 'Descripción', now(), 'FIIS', 'Workshop', 'ID', '/img.webp', 'published')
+     RETURNING id, status, published_at`,
+  );
+  assert.equal(createdId.rows[0].status, 'published');
+  assert.ok(createdId.rows[0].published_at);
+  const idEventId = createdId.rows[0].id;
+
+  await db.query(
+    "UPDATE public.cms_events SET title = 'Evento Delegado ID Editado' WHERE id = $1",
+    [idEventId],
+  );
+  await db.query("UPDATE public.cms_events SET status = 'archived' WHERE id = $1", [idEventId]);
+  await db.query("UPDATE public.cms_events SET status = 'published' WHERE id = $1", [idEventId]);
+
+  // 2. Delegado ID sigue bloqueado para insertar/actualizar en ACD y para DELETE en ID
+  await assert.rejects(
+    () =>
+      db.query(
+        `INSERT INTO public.cms_events
+          (slug, title, description, event_date, location, category, area_scope, thumbnail_url, status)
+         VALUES ('evento-delegado-acd-bloqueado', 'Evento Bloqueado', 'Descripción', now(), 'FIIS', 'Workshop', 'ACD', '/img.webp', 'published')`,
+      ),
+    /row-level security/,
+  );
+
+  const crossAreaUpdate = await db.query(
+    "UPDATE public.cms_events SET title = 'Intento Cruce Area' WHERE id = $1 RETURNING id",
+    [acdEventId],
+  );
+  assert.equal(crossAreaUpdate.rows.length, 0);
+
+  const deleteAttempt = await db.query(
+    'DELETE FROM public.cms_events WHERE id = $1 RETURNING id',
+    [idEventId],
+  );
+  assert.equal(deleteAttempt.rows.length, 0);
+
+  // 3. Delegado ID puede publicar y actualizar en cms_projects (ID) y cms_board_members (ID, director/lead)
+  const projectId = await db.query(
+    `INSERT INTO public.cms_projects
+      (slug, title, description, long_description, area_scope, faculty_badge, category, thumbnail_url, status)
+     VALUES ('proyecto-delegado-id', 'Proyecto ID', 'Resumen', 'Detalle', 'ID', 'FIIS', 'Web', '/p.webp', 'published')
+     RETURNING id, status`,
+  );
+  assert.equal(projectId.rows[0].status, 'published');
+  await db.query("UPDATE public.cms_projects SET status = 'archived' WHERE id = $1", [
+    projectId.rows[0].id,
+  ]);
+  await db.query("UPDATE public.cms_projects SET status = 'published' WHERE id = $1", [
+    projectId.rows[0].id,
+  ]);
+  await assert.rejects(
+    () =>
+      db.query(
+        `INSERT INTO public.cms_projects
+          (slug, title, description, long_description, area_scope, faculty_badge, category, thumbnail_url, status)
+         VALUES ('proyecto-acd-bloqueado', 'Proyecto ACD', 'Resumen', 'Detalle', 'ACD', 'FIIS', 'Web', '/p.webp', 'published')`,
+      ),
+    /row-level security/,
+  );
+
+  const leadMember = await db.query(
+    `INSERT INTO public.cms_board_members
+      (full_name, role_title, member_type, area_scope, photo_url, status)
+     VALUES ('Lead ID', 'Encargado ID', 'lead', 'ID', '/m.webp', 'published')
+     RETURNING id, status`,
+  );
+  assert.equal(leadMember.rows[0].status, 'published');
+  await db.query("UPDATE public.cms_board_members SET status = 'draft' WHERE id = $1", [
+    leadMember.rows[0].id,
+  ]);
+  await db.query("UPDATE public.cms_board_members SET status = 'published' WHERE id = $1", [
+    leadMember.rows[0].id,
+  ]);
+  await assert.rejects(
+    () =>
+      db.query(
+        `INSERT INTO public.cms_board_members
+          (full_name, role_title, member_type, area_scope, photo_url, status)
+         VALUES ('Lead ACD', 'Encargado ACD', 'lead', 'ACD', '/m.webp', 'published')`,
+      ),
+    /row-level security/,
+  );
+  await assert.rejects(
+    () =>
+      db.query(
+        `INSERT INTO public.cms_board_members
+          (full_name, role_title, member_type, area_scope, photo_url, status)
+         VALUES ('Presidente No Permitido', 'Presidente', 'president', 'ALL', '/m.webp', 'published')`,
+      ),
+    /row-level security/,
+  );
+
+  // 4. Delegado ID puede registrar approve_publish en cms_audit_logs para su área (no para ACD)
+  await db.query(
+    `INSERT INTO public.cms_audit_logs
+      (entity_type, entity_id, action, from_status, to_status, actor_id, actor_email, area_scope, metadata)
+     VALUES ('cms_projects', $1, 'approve_publish', 'draft', 'published', $2, $3, 'ID', '{}'::jsonb)`,
+    [projectId.rows[0].id, USERS.delegateId.id, USERS.delegateId.email],
+  );
+  await assert.rejects(
+    () =>
+      db.query(
+        `INSERT INTO public.cms_audit_logs
+          (entity_type, entity_id, action, from_status, to_status, actor_id, actor_email, area_scope, metadata)
+         VALUES ('cms_projects', $1, 'approve_publish', 'draft', 'published', $2, $3, 'ACD', '{}'::jsonb)`,
+        [projectId.rows[0].id, USERS.delegateId.id, USERS.delegateId.email],
+      ),
+    /row-level security/,
+  );
+
+  // 5. Delegado ID sigue bloqueado en cms_alliances (exclusivo de Admin, DCC y RRPP)
+  await assert.rejects(
+    () =>
+      db.query(
+        `INSERT INTO public.cms_alliances
+          (slug, name, logo_url, status)
+         VALUES ('alianza-bloqueada-id', 'Alianza ID', '/a.webp', 'published')`,
+      ),
+    /row-level security/,
+  );
+  await resetSession(db);
+
+  // 6. Delegado RRPP sí puede publicar y actualizar en cms_alliances
+  await asAuthenticated(db, delegateRrpp.id);
+  const alliance = await db.query(
+    `INSERT INTO public.cms_alliances
+      (slug, name, logo_url, status)
+     VALUES ('alianza-rrpp-pub', 'Alianza RRPP', '/a.webp', 'published')
+     RETURNING id, status`,
+  );
+  assert.equal(alliance.rows[0].status, 'published');
+  await db.query("UPDATE public.cms_alliances SET status = 'archived' WHERE id = $1", [
+    alliance.rows[0].id,
+  ]);
+  await db.query("UPDATE public.cms_alliances SET status = 'published' WHERE id = $1", [
+    alliance.rows[0].id,
+  ]);
+  await resetSession(db);
+
+  // 7. RPCs de cms_events permiten publicación directa a delegate en su área y bloquean otras áreas
+  const rpcPublished = await db.query(
+    'SELECT public.cms_event_create($1::jsonb, $2::uuid, $3::text, $4::text) AS data',
+    [
+      JSON.stringify({
+        slug: 'evento-rpc-delegado-pub',
+        title: 'Evento RPC Delegado',
+        description: 'Descripción',
+        event_date: '2026-12-22T18:00:00Z',
+        location: 'FIIS',
+        category: 'Workshop',
+        area_scope: 'ID',
+        thumbnail_url: '/img.webp',
+        status: 'published',
+      }),
+      USERS.delegateId.id,
+      USERS.delegateId.email,
+      'delegate',
+    ],
+  );
+  assert.equal(rpcPublished.rows[0].data.status, 'published');
+
+  const rpcDraft = await db.query(
+    'SELECT public.cms_event_create($1::jsonb, $2::uuid, $3::text, $4::text) AS data',
+    [
+      JSON.stringify({
+        slug: 'evento-rpc-delegado-transicion',
+        title: 'Evento RPC Transición',
+        description: 'Descripción',
+        event_date: '2026-12-23T18:00:00Z',
+        location: 'FIIS',
+        category: 'Workshop',
+        area_scope: 'ID',
+        thumbnail_url: '/img.webp',
+        status: 'draft',
+      }),
+      USERS.delegateId.id,
+      USERS.delegateId.email,
+      'delegate',
+    ],
+  );
+  const rpcTransitioned = await db.query(
+    "SELECT public.cms_event_transition_status($1::uuid, 'draft', 'published', 'approve_publish', $2::uuid, $3::text, 'delegate') AS data",
+    [rpcDraft.rows[0].data.id, USERS.delegateId.id, USERS.delegateId.email],
+  );
+  assert.equal(rpcTransitioned.rows[0].data.status, 'published');
+  assert.equal(rpcTransitioned.rows[0].data.reviewed_by, USERS.delegateId.id);
+
+  await assert.rejects(
+    () =>
+      db.query(
+        'SELECT public.cms_event_create($1::jsonb, $2::uuid, $3::text, $4::text)',
+        [
+          JSON.stringify({
+            slug: 'evento-rpc-acd-bloqueado',
+            title: 'Evento RPC ACD',
+            description: 'Descripción',
+            event_date: '2026-12-24T18:00:00Z',
+            location: 'FIIS',
+            category: 'Workshop',
+            area_scope: 'ACD',
+            thumbnail_url: '/img.webp',
+            status: 'published',
+          }),
+          USERS.delegateId.id,
+          USERS.delegateId.email,
+          'delegate',
+        ],
+      ),
+    /forbidden:/,
+  );
+
+  // 8. Verificar que cms_audit_logs registró quién publicó y que el evento ACD sigue intacto
+  const auditRows = await db.query(
+    `SELECT action, from_status, to_status, actor_id, actor_email
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_events' AND entity_id = $1
+     ORDER BY created_at ASC, id ASC`,
+    [idEventId],
+  );
+  assert.deepEqual(auditRows.rows, [
+    {
+      action: 'create',
+      from_status: null,
+      to_status: 'published',
+      actor_id: USERS.delegateId.id,
+      actor_email: USERS.delegateId.email,
+    },
+    {
+      action: 'update',
+      from_status: 'published',
+      to_status: 'published',
+      actor_id: USERS.delegateId.id,
+      actor_email: USERS.delegateId.email,
+    },
+    {
+      action: 'archive',
+      from_status: 'published',
+      to_status: 'archived',
+      actor_id: USERS.delegateId.id,
+      actor_email: USERS.delegateId.email,
+    },
+    {
+      action: 'approve_publish',
+      from_status: 'archived',
+      to_status: 'published',
+      actor_id: USERS.delegateId.id,
+      actor_email: USERS.delegateId.email,
+    },
+  ]);
+
+  const acdCheck = await db.query('SELECT title FROM public.cms_events WHERE id = $1', [acdEventId]);
+  assert.equal(acdCheck.rows[0].title, 'Evento ACD Original');
+
+  const idStillExists = await db.query('SELECT status FROM public.cms_events WHERE id = $1', [
+    idEventId,
+  ]);
+  assert.equal(idStillExists.rows[0].status, 'published');
+});

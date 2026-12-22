@@ -366,7 +366,7 @@ test('production repository searches for literal punctuation and pattern metacha
 });
 
 test('editorial transition matrix rejects published/archived -> pending_review even for directors and DCC', () => {
-  for (const actor of [ACTORS.directorId, ACTORS.dcc, ACTORS.admin]) {
+  for (const actor of [ACTORS.delegateId, ACTORS.directorId, ACTORS.dcc, ACTORS.admin]) {
     assert.throws(
       () => validation.resolveEditorialTransition(actor, 'published', 'pending_review'),
       (err) => err.status === 400 && err.code === 'invalid_transition',
@@ -377,6 +377,10 @@ test('editorial transition matrix rejects published/archived -> pending_review e
     );
   }
   assert.equal(validation.resolveEditorialTransition(ACTORS.delegateId, 'draft', 'pending_review'), 'submit_review');
+  assert.equal(validation.resolveEditorialTransition(ACTORS.delegateId, 'draft', 'published'), 'approve_publish');
+  assert.equal(validation.resolveEditorialTransition(ACTORS.delegateId, 'published', 'archived'), 'archive');
+  assert.equal(validation.resolveEditorialTransition(ACTORS.delegateId, 'archived', 'draft'), 'restore');
+  assert.equal(validation.resolveEditorialTransition(ACTORS.delegateId, 'archived', 'published'), 'approve_publish');
   assert.equal(validation.resolveEditorialTransition(ACTORS.directorId, 'archived', 'draft'), 'restore');
   assert.equal(validation.resolveEditorialTransition(ACTORS.directorId, 'archived', 'published'), 'approve_publish');
 });
@@ -384,15 +388,59 @@ test('editorial transition matrix rejects published/archived -> pending_review e
 test('dual editorial workflow enforces permissions by role/area, handles TOCTOU status conflicts and logs atomically', async (t) => {
   const { db, repository } = await createPgliteCmsHarness(t);
 
-  await assert.rejects(
-    () =>
-      service.createCmsEvent(
-        ACTORS.delegateId,
-        validEventPayload({ status: 'published' }),
-        repository,
-      ),
-    (err) => err.status === 403 && err.code === 'forbidden',
+  // Delegado ID publica directamente en su área y queda registrado como publicador/auditor
+  const delegatePublished = await service.createCmsEvent(
+    ACTORS.delegateId,
+    validEventPayload({ title: 'Evento Publicado Directo por Delegado', status: 'published' }),
+    repository,
   );
+  assert.equal(delegatePublished.status, 'published');
+  assert.equal(delegatePublished.created_by, ACTORS.delegateId.userId);
+  assert.equal(delegatePublished.reviewed_by, ACTORS.delegateId.userId);
+  assert.ok(delegatePublished.published_at);
+
+  const editedPublished = await service.updateCmsEvent(
+    ACTORS.delegateId,
+    delegatePublished.id,
+    { title: 'Evento Publicado Editado por Delegado' },
+    repository,
+  );
+  assert.equal(editedPublished.title, 'Evento Publicado Editado por Delegado');
+
+  const archivedByDelegate = await service.transitionCmsEventStatus(
+    ACTORS.delegateId,
+    delegatePublished.id,
+    'archived',
+    'Retirado por delegado',
+    repository,
+  );
+  assert.equal(archivedByDelegate.status, 'archived');
+
+  const republishedByDelegate = await service.transitionCmsEventStatus(
+    ACTORS.delegateId,
+    delegatePublished.id,
+    'published',
+    'Republicado por delegado',
+    repository,
+  );
+  assert.equal(republishedByDelegate.status, 'published');
+  assert.equal(republishedByDelegate.reviewed_by, ACTORS.delegateId.userId);
+
+  const delegateLogsRes = await db.query(
+    'SELECT action, from_status, to_status, actor_id, actor_email FROM public.cms_audit_logs WHERE entity_id = $1 ORDER BY created_at ASC, id ASC',
+    [delegatePublished.id],
+  );
+  assert.deepEqual(
+    delegateLogsRes.rows.map((l) => [l.action, l.from_status, l.to_status, l.actor_id, l.actor_email]),
+    [
+      ['create', null, 'published', ACTORS.delegateId.userId, ACTORS.delegateId.email],
+      ['update', 'published', 'published', ACTORS.delegateId.userId, ACTORS.delegateId.email],
+      ['archive', 'published', 'archived', ACTORS.delegateId.userId, ACTORS.delegateId.email],
+      ['approve_publish', 'archived', 'published', ACTORS.delegateId.userId, ACTORS.delegateId.email],
+    ],
+  );
+
+  // Delegado ID sigue bloqueado para crear en otra área o hacer DELETE en su propia área
   await assert.rejects(
     () =>
       service.createCmsEvent(
@@ -402,7 +450,12 @@ test('dual editorial workflow enforces permissions by role/area, handles TOCTOU 
       ),
     (err) => err.status === 403 && err.code === 'forbidden',
   );
+  await assert.rejects(
+    () => service.deleteCmsEvent(ACTORS.delegateId, delegatePublished.id, repository),
+    (err) => err.status === 403 && err.code === 'forbidden',
+  );
 
+  // Flujo opcional de revisión previa (draft -> pending_review -> approved por Director ID)
   const draft = await service.createCmsEvent(ACTORS.delegateId, validEventPayload(), repository);
   assert.equal(draft.status, 'draft');
   assert.equal(draft.created_by, ACTORS.delegateId.userId);
@@ -417,12 +470,6 @@ test('dual editorial workflow enforces permissions by role/area, handles TOCTOU 
   );
   assert.equal(pending.status, 'pending_review');
 
-  await assert.rejects(
-    () =>
-      service.transitionCmsEventStatus(ACTORS.delegateId, draft.id, 'published', undefined, repository),
-    (err) => err.status === 403 && err.code === 'forbidden',
-  );
-
   const published = await service.transitionCmsEventStatus(
     ACTORS.directorId,
     draft.id,
@@ -434,18 +481,7 @@ test('dual editorial workflow enforces permissions by role/area, handles TOCTOU 
   assert.equal(published.reviewed_by, ACTORS.directorId.userId);
   assert.ok(published.published_at);
 
-  await assert.rejects(
-    () =>
-      service.updateCmsEvent(
-        ACTORS.delegateId,
-        draft.id,
-        { title: 'Intento de edición post-publicación' },
-        repository,
-      ),
-    (err) => err.status === 403 && err.code === 'forbidden',
-  );
-
-  // TOCTOU race condition: evento se publica justo antes de que el delegado lo edite -> 403 sin sobrescribir
+  // TOCTOU race condition: evento cambia de estado concurrentemente -> 409 status_conflict sin sobrescribir
   const raceDraft = await service.createCmsEvent(
     ACTORS.delegateId,
     validEventPayload({ title: 'Evento en carrera TOCTOU' }),
@@ -475,13 +511,13 @@ test('dual editorial workflow enforces permissions by role/area, handles TOCTOU 
         { title: 'Edición tardía del delegado' },
         racingRepo,
       ),
-    (err) => err.status === 403 && err.code === 'forbidden',
+    (err) => err.status === 409 && err.code === 'status_conflict',
   );
   const raceAfter = await repository.getById(raceDraft.id);
   assert.equal(raceAfter.title, 'Evento en carrera TOCTOU');
   assert.equal(raceAfter.status, 'published');
 
-  // DCC (ALL) crea y publica en ACD; Director de ID recibe 403; solo Admin puede eliminar
+  // DCC (ALL) crea y publica en ACD; Director y Delegado de ID reciben 403; solo Admin puede eliminar
   const acdEvent = await service.createCmsEvent(
     ACTORS.dcc,
     validEventPayload({
@@ -496,6 +532,25 @@ test('dual editorial workflow enforces permissions by role/area, handles TOCTOU 
 
   await assert.rejects(
     () => service.getCmsEventById(ACTORS.directorId, acdEvent.id, repository),
+    (err) => err.status === 403 && err.code === 'forbidden',
+  );
+  await assert.rejects(
+    () => service.getCmsEventById(ACTORS.delegateId, acdEvent.id, repository),
+    (err) => err.status === 403 && err.code === 'forbidden',
+  );
+  await assert.rejects(
+    () => service.updateCmsEvent(ACTORS.delegateId, acdEvent.id, { title: 'Intento ACD' }, repository),
+    (err) => err.status === 403 && err.code === 'forbidden',
+  );
+  await assert.rejects(
+    () =>
+      service.transitionCmsEventStatus(
+        ACTORS.delegateId,
+        acdEvent.id,
+        'archived',
+        'Intento ACD',
+        repository,
+      ),
     (err) => err.status === 403 && err.code === 'forbidden',
   );
   await assert.rejects(
