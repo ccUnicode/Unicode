@@ -520,7 +520,9 @@ BEGIN
         RETURN COALESCE(NEW, OLD);
     END IF;
 
-    IF TG_OP = 'UPDATE' AND OLD.status IS NOT DISTINCT FROM NEW.status THEN
+    IF TG_OP = 'UPDATE'
+       AND OLD.status IS NOT DISTINCT FROM NEW.status
+       AND (to_jsonb(OLD) - 'updated_at') = (to_jsonb(NEW) - 'updated_at') THEN
         RETURN NEW;
     END IF;
 
@@ -570,7 +572,9 @@ BEGIN
         v_slug := NEW.slug;
         v_title := NEW.title;
         v_operation := NULL;
-        IF NEW.status = 'pending_review' THEN
+        IF OLD.status IS NOT DISTINCT FROM NEW.status THEN
+            v_action := 'update';
+        ELSIF NEW.status = 'pending_review' THEN
             v_action := 'submit_review';
         ELSIF NEW.status = 'published' THEN
             v_action := 'approve_publish';
@@ -757,6 +761,7 @@ RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
+SET app.cms_audit_handled = 'true'
 AS $$
 DECLARE
     v_actor   public.cms_user_permissions;
