@@ -109,7 +109,7 @@ En el proyecto de Supabase en producción coexisten la tabla histórica de postu
 2. **Reutilización sin duplicación en Convocatoria:** No se crea una tabla paralela `call_settings`. La configuración pública y operativa de `/call` continúa persistida en el registro singleton `public.recruitment_config` (`settings jsonb`, `revision int4`, `updated_at timestamptz`), auditada en `public.recruitment_config_events`.
 3. **Ciclo de vida editorial en 4 estados (`cms_content_status`):**
    - `draft`: Borrador en edición (visible solo para el equipo autorizado del área y DCC/Admin).
-   - `pending_review`: Enviado por un Delegado de Área para revisión y aprobación.
+   - `pending_review`: Estado opcional de revisión previa antes de publicar.
    - `published`: Contenido aprobado y visible públicamente en el sitio web (`www.ccunicode.org`).
    - `archived`: Contenido retirado de la vista pública sin pérdida de historial ni auditoría.
 4. **Flujo editorial dual y control de permisos por rol y área (`area_scope`):**
@@ -118,8 +118,8 @@ En el proyecto de Supabase en producción coexisten la tabla histórica de postu
 | :--- | :--- | :--- | :--- |
 | **Administrador (`admin`)** | `'ALL'` | **1 paso** (publicación directa) | Crea, edita, publica, archiva y aprueba contenido en todas las áreas; gestiona permisos en `cms_user_permissions` y parámetros de `/call`. |
 | **DCC (`dcc`)** | `'ALL'` | **1 paso** (publicación directa) | Crea, edita, publica, archiva y aprueba eventos de todas las áreas y novedades institucionales; administra contenido público de `/call`. |
-| **Director de Área (`director`)** | `'<AREA>'` (`ID`, `ACD`, `GTH`, `RRPP`, `DCC`, `LGE`, `FIN`) | **1 paso** + **Aprobador** | Crea, edita, publica y archiva directamente dentro de su área; aprueba (`pending_review` → `published`) o devuelve a borrador (`pending_review` → `draft`) los envíos de su delegado. |
-| **Delegado de Área (`delegate`)** | `'<AREA>'` (`ID`, `ACD`, `GTH`, `RRPP`, `DCC`, `LGE`, `FIN`) | **2 pasos** (requiere aprobación) | Crea borradores (`draft`) dentro de su área y los envía a revisión (`pending_review`). No puede transicionar directamente a `published` ni `archived`. |
+| **Director de Área (`director`)** | `'<AREA>'` (`ID`, `ACD`, `GTH`, `RRPP`, `DCC`, `LGE`, `FIN`) | **1 paso** + **Aprobador** | Crea, edita, publica y archiva directamente dentro de su área; aprueba (`pending_review` → `published`) o devuelve a borrador (`pending_review` → `draft`) los envíos opcionales a revisión de su delegado. |
+| **Delegado de Área (`delegate`)** | `'<AREA>'` (`ID`, `ACD`, `GTH`, `RRPP`, `DCC`, `LGE`, `FIN`) | **1 paso** (o `pending_review` opcional) | Una vez designado por un Director, crea, edita, publica (`published`) y archiva directamente dentro de su propio `area_scope`, o envía opcionalmente a `pending_review`. Todo cambio registra quién publicó en `cms_audit_logs`. Sigue bloqueado para otras áreas y para `DELETE` (solo `admin`). |
 
 ---
 
@@ -230,10 +230,10 @@ erDiagram
 
 | Valor | Significado | Visibilidad Pública | Transiciones Permitidas |
 | :--- | :--- | :--- | :--- |
-| `'draft'` | Borrador inicial o devuelto tras revisión. | No | → `'pending_review'` (Delegado) / → `'published'` (Director, DCC, Admin) / → `'archived'` (Director, DCC, Admin). |
-| `'pending_review'` | Enviado por un Delegado esperando aprobación de su Director o DCC. | No | → `'published'` (Aprobado) / → `'draft'` (Observado o devuelto) / → `'archived'`. |
+| `'draft'` | Borrador inicial o devuelto tras revisión. | No | → `'pending_review'` (opcional) / → `'published'` (Delegado en su área, Director en su área, DCC, Admin) / → `'archived'` (Delegado en su área, Director en su área, DCC, Admin). |
+| `'pending_review'` | Enviado opcionalmente a revisión antes de publicar. | No | → `'published'` (Publicado) / → `'draft'` (Observado o devuelto) / → `'archived'`. |
 | `'published'` | Contenido oficial visible en `/`, `/events` y endpoints públicos. | Sí | → `'draft'` (Despublicar para edición) / → `'archived'` (Retirar del sitio). |
-| `'archived'` | Evento histórico oculto del sitio público conservado para auditoría. | No | → `'draft'` (Restaurar) / → `'published'` (Republicar por Director, DCC o Admin). |
+| `'archived'` | Evento histórico oculto del sitio público conservado para auditoría. | No | → `'draft'` (Restaurar) / → `'published'` (Republicar por Delegado en su área, Director en su área, DCC o Admin). |
 
 ### 8.2 Tabla `public.cms_events`
 
@@ -904,18 +904,8 @@ CREATE POLICY "Creacion de eventos segun flujo dual y area"
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
-            WHERE (
-                -- Admin y DCC (ALL): publicación directa en cualquier área
-                cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL'
-            ) OR (
-                -- Director: publicación directa dentro de su propia área
-                cp.role = 'director' AND cp.area_scope = cms_events.area_scope
-            ) OR (
-                -- Delegado: solo borradores o envío a revisión dentro de su área
-                cp.role = 'delegate'
-                AND cp.area_scope = cms_events.area_scope
-                AND cms_events.status IN ('draft', 'pending_review')
-            )
+            WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_events.area_scope)
         )
     );
 
@@ -928,24 +918,14 @@ CREATE POLICY "Actualizacion de eventos segun flujo dual y area"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_events.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_events.area_scope
-                   AND cms_events.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_events.area_scope)
         )
     )
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_events.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_events.area_scope
-                   AND cms_events.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_events.area_scope)
         )
     );
 
@@ -987,10 +967,6 @@ CREATE POLICY "Insercion de auditoria CMS para personal activo"
             WHERE cms_audit_logs.actor_id = ca.user_id
               AND lower(cms_audit_logs.actor_email) = ca.email
               AND (ca.area_scope = 'ALL' OR ca.area_scope = cms_audit_logs.area_scope)
-              AND (
-                  ca.role <> 'delegate'
-                  OR cms_audit_logs.action IN ('create', 'update', 'submit_review', 'reject_to_draft')
-              )
         )
     );
 ```
@@ -1178,11 +1154,11 @@ erDiagram
 
 | Tabla | `admin` (`ALL`) | `dcc` (`ALL`) | `director` (`<AREA>`) | `delegate` (`<AREA>`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **`cms_projects`** | 1 paso en todas las áreas | 1 paso en todas las áreas | 1 paso + aprobador en su `area_scope` | 2 pasos (`draft` ↔ `pending_review`) en su `area_scope` |
+| **`cms_projects`** | 1 paso en todas las áreas | 1 paso en todas las áreas | 1 paso + aprobador en su `area_scope` | 1 paso (o `pending_review` opcional) en su `area_scope` |
 | **`cms_news`** | 1 paso | 1 paso | Solo lectura pública | Solo lectura pública |
-| **`cms_alliances`** | 1 paso | 1 paso | 1 paso + aprobador solo si `area_scope = 'RRPP'` | 2 pasos (`draft` ↔ `pending_review`) solo si `area_scope = 'RRPP'` |
+| **`cms_alliances`** | 1 paso | 1 paso | 1 paso + aprobador solo si `area_scope = 'RRPP'` | 1 paso (o `pending_review` opcional) solo si `area_scope = 'RRPP'` |
 | **`cms_metrics`** | 1 paso | 1 paso | Solo lectura pública | Solo lectura pública |
-| **`cms_board_members`** | 1 paso (`president`, `director`, `lead`) | 1 paso (`president`, `director`, `lead`) | 1 paso + aprobador en su `area_scope` solo para `member_type IN ('director', 'lead')` | Solo lectura pública |
+| **`cms_board_members`** | 1 paso (`president`, `director`, `lead`) | 1 paso (`president`, `director`, `lead`) | 1 paso + aprobador en su `area_scope` solo para `member_type IN ('director', 'lead')` | 1 paso (o `pending_review` opcional) en su `area_scope` solo para `member_type IN ('director', 'lead')` |
 
 ### 12.2 Tabla `public.cms_projects`
 
@@ -1660,12 +1636,7 @@ CREATE POLICY "Creacion de proyectos segun flujo dual y area"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_projects.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_projects.area_scope
-                   AND cms_projects.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_projects.area_scope)
         )
     );
 
@@ -1678,24 +1649,14 @@ CREATE POLICY "Actualizacion de proyectos segun flujo dual y area"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_projects.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_projects.area_scope
-                   AND cms_projects.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_projects.area_scope)
         )
     )
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_projects.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_projects.area_scope
-                   AND cms_projects.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_projects.area_scope)
         )
     );
 
@@ -1767,12 +1728,7 @@ CREATE POLICY "Creacion de alianzas para Admin, DCC y RRPP"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = 'RRPP')
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = 'RRPP'
-                   AND cms_alliances.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = 'RRPP')
         )
     );
 
@@ -1785,24 +1741,14 @@ CREATE POLICY "Actualizacion de alianzas para Admin, DCC y RRPP"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = 'RRPP')
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = 'RRPP'
-                   AND cms_alliances.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = 'RRPP')
         )
     )
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = 'RRPP')
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = 'RRPP'
-                   AND cms_alliances.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = 'RRPP')
         )
     );
 
@@ -1861,7 +1807,7 @@ CREATE POLICY "Lectura editorial de directiva segun ambito"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_board_members.area_scope)
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_board_members.area_scope)
         )
     );
 
@@ -1875,7 +1821,7 @@ CREATE POLICY "Creacion de directiva para Admin, DCC y Directores"
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
                OR (
-                   cp.role = 'director'
+                   cp.role IN ('director', 'delegate')
                    AND cp.area_scope = cms_board_members.area_scope
                    AND cms_board_members.member_type IN ('director', 'lead')
                )
@@ -1892,7 +1838,7 @@ CREATE POLICY "Actualizacion de directiva para Admin, DCC y Directores"
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
                OR (
-                   cp.role = 'director'
+                   cp.role IN ('director', 'delegate')
                    AND cp.area_scope = cms_board_members.area_scope
                    AND cms_board_members.member_type IN ('director', 'lead')
                )
@@ -1903,7 +1849,7 @@ CREATE POLICY "Actualizacion de directiva para Admin, DCC y Directores"
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
                OR (
-                   cp.role = 'director'
+                   cp.role IN ('director', 'delegate')
                    AND cp.area_scope = cms_board_members.area_scope
                    AND cms_board_members.member_type IN ('director', 'lead')
                )
