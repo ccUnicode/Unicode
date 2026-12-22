@@ -1,13 +1,24 @@
 /**
- * Resolución del actor autenticado y su perfil de permisos en `cms_user_permissions`.
- * Reutiliza `locals.cmsActor` si un middleware previo ya resolvió la sesión.
+ * Autenticación y resolución de sesión unificada del CMS Unicode.
+ * Alineado con `#187` (CMS-10: Supabase Auth + cookies HTTP-Only + `locals.user`).
+ *
+ * Prioridad de `resolveCmsActor(request, locals)`:
+ * 1. `locals.user` inyectado por `src/middleware.ts` (#187) — evita releer cookies
+ *    anteriores cuando el middleware acaba de refrescar la sesión.
+ * 2. `locals.cmsActor` (retrocompatibilidad para pruebas unitarias previas).
+ * 3. Fallback a token Bearer/cookie cuando la ruta se invoca sin middleware.
  */
+import type { AstroCookies } from 'astro';
+import type { Session, User } from '@supabase/supabase-js';
 import {
   CMS_AREA_SCOPES,
-  CMS_ROLES,
+  CMS_DB_ROLES,
   type CmsActor,
   type CmsAreaScope,
+  type CmsDbRole,
   type CmsRole,
+  type CmsSessionUser,
+  type CmsUserPermissions,
 } from '../../types/cms';
 import { getCmsAnonClient, getCmsServiceClient } from './client';
 import { CmsError } from './errors';
@@ -18,10 +29,66 @@ interface PermissionRow {
   role: string;
   area_scope: string;
   is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
 }
 
-function isCmsRole(value: unknown): value is CmsRole {
-  return typeof value === 'string' && (CMS_ROLES as readonly string[]).includes(value);
+/** Nombres estandarizados de las cookies HTTP-Only de Supabase Auth (CMS-10 / #187) */
+export const CMS_AUTH_COOKIES = {
+  ACCESS_TOKEN: 'sb-access-token',
+  REFRESH_TOKEN: 'sb-refresh-token',
+} as const;
+
+export function getAuthCookieOptions() {
+  const isProd = import.meta.env.PROD || process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge: 60 * 60 * 24 * 7,
+  };
+}
+
+export function mapDbRoleToAppRole(dbRole: CmsDbRole): { role: CmsRole; canPublish: boolean } {
+  switch (dbRole) {
+    case 'admin':
+      return { role: 'admin', canPublish: true };
+    case 'dcc':
+      return { role: 'approver', canPublish: true };
+    case 'director':
+      return { role: 'approver', canPublish: true };
+    case 'delegate':
+      return { role: 'editor', canPublish: false };
+    default:
+      return { role: 'editor', canPublish: false };
+  }
+}
+
+export function setAuthCookies(
+  cookies: AstroCookies,
+  accessToken: string,
+  refreshToken?: string,
+): void {
+  const options = getAuthCookieOptions();
+  cookies.set(CMS_AUTH_COOKIES.ACCESS_TOKEN, accessToken, options);
+  if (refreshToken) {
+    cookies.set(CMS_AUTH_COOKIES.REFRESH_TOKEN, refreshToken, options);
+  }
+}
+
+export function clearAuthCookies(cookies: AstroCookies): void {
+  const options = { path: '/' };
+  cookies.delete(CMS_AUTH_COOKIES.ACCESS_TOKEN, options);
+  cookies.delete(CMS_AUTH_COOKIES.REFRESH_TOKEN, options);
+}
+
+function isCmsDbRole(value: unknown): value is CmsDbRole {
+  return typeof value === 'string' && (CMS_DB_ROLES as readonly string[]).includes(value);
+}
+
+function isCmsAppRole(value: unknown): value is CmsRole {
+  return value === 'admin' || value === 'approver' || value === 'editor';
 }
 
 function isCmsAreaScope(value: unknown): value is CmsAreaScope {
@@ -34,10 +101,180 @@ function isCmsActor(value: unknown): value is CmsActor {
   return (
     typeof candidate.userId === 'string' &&
     typeof candidate.email === 'string' &&
-    isCmsRole(candidate.role) &&
+    isCmsDbRole(candidate.role) &&
     isCmsAreaScope(candidate.area_scope) &&
     typeof candidate.is_active === 'boolean'
   );
+}
+
+function isCmsSessionUser(value: unknown): value is CmsSessionUser {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.id === 'string' &&
+    typeof candidate.email === 'string' &&
+    isCmsAppRole(candidate.role) &&
+    (candidate.dbRole === undefined || isCmsDbRole(candidate.dbRole)) &&
+    isCmsAreaScope(candidate.areaScope) &&
+    typeof candidate.canPublish === 'boolean'
+  );
+}
+
+export function sessionUserToCmsActor(user: CmsSessionUser): CmsActor {
+  let dbRole: CmsDbRole;
+  if (user.dbRole && isCmsDbRole(user.dbRole)) {
+    dbRole = user.dbRole;
+  } else if (user.role === 'admin') {
+    dbRole = 'admin';
+  } else if (user.role === 'approver') {
+    dbRole = user.areaScope === 'ALL' ? 'dcc' : 'director';
+  } else {
+    dbRole = 'delegate';
+  }
+
+  return {
+    userId: user.id,
+    email: user.email,
+    role: dbRole,
+    area_scope: user.areaScope,
+    is_active: true,
+  };
+}
+
+export async function getCmsUserPermissions(userId: string): Promise<CmsUserPermissions | null> {
+  try {
+    const client = getCmsServiceClient();
+    const { data, error } = await client
+      .from('cms_user_permissions')
+      .select('user_id, email, role, area_scope, is_active, created_at, updated_at')
+      .eq('user_id', userId)
+      .single<PermissionRow>();
+
+    if (error || !data || !isCmsDbRole(data.role) || !isCmsAreaScope(data.area_scope)) {
+      return null;
+    }
+
+    const { role, canPublish } = mapDbRoleToAppRole(data.role);
+    return {
+      id: data.user_id,
+      email: data.email,
+      role,
+      dbRole: data.role,
+      areaScope: data.area_scope,
+      canPublish,
+      isActive: Boolean(data.is_active),
+      createdAt: data.created_at ?? '',
+      updatedAt: data.updated_at ?? '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function signInCmsUser(
+  email: string,
+  password: string,
+): Promise<{
+  session: Session;
+  user: User;
+  permissions: CmsUserPermissions;
+}> {
+  const cleanEmail = email.trim().toLowerCase();
+  const anonClient = getCmsAnonClient();
+
+  const { data: authData, error: authError } = await anonClient.auth.signInWithPassword({
+    email: cleanEmail,
+    password,
+  });
+
+  if (authError || !authData.user || !authData.session) {
+    throw new Error(authError?.message || 'Credenciales inválidas');
+  }
+
+  const permissions = await getCmsUserPermissions(authData.user.id);
+  if (!permissions) {
+    await anonClient.auth.signOut();
+    throw new Error('No tienes permisos de acceso asignados al CMS.');
+  }
+
+  if (!permissions.isActive) {
+    await anonClient.auth.signOut();
+    throw new Error('Tu cuenta se encuentra inactiva. Contacta con Presidencia o Administración.');
+  }
+
+  return {
+    session: authData.session,
+    user: authData.user,
+    permissions,
+  };
+}
+
+export async function signOutCmsUser(cookies: AstroCookies): Promise<void> {
+  try {
+    const accessToken = cookies.get(CMS_AUTH_COOKIES.ACCESS_TOKEN)?.value;
+    if (accessToken) {
+      await getCmsAnonClient().auth.signOut();
+    }
+  } finally {
+    clearAuthCookies(cookies);
+  }
+}
+
+export async function verifyCmsSession(cookies: AstroCookies): Promise<CmsSessionUser | null> {
+  const accessToken = cookies.get(CMS_AUTH_COOKIES.ACCESS_TOKEN)?.value;
+  const refreshToken = cookies.get(CMS_AUTH_COOKIES.REFRESH_TOKEN)?.value;
+
+  if (!accessToken && !refreshToken) {
+    return null;
+  }
+
+  const anonClient = getCmsAnonClient();
+  let user: User | null = null;
+
+  if (accessToken) {
+    const { data, error } = await anonClient.auth.getUser(accessToken);
+    if (!error && data?.user) {
+      user = data.user;
+    }
+  }
+
+  if (!user && refreshToken) {
+    try {
+      const { data: refreshData, error: refreshError } = await anonClient.auth.refreshSession({
+        refresh_token: refreshToken,
+      });
+
+      if (!refreshError && refreshData?.session && refreshData.user) {
+        user = refreshData.user;
+        setAuthCookies(
+          cookies,
+          refreshData.session.access_token,
+          refreshData.session.refresh_token,
+        );
+      }
+    } catch {
+      // Ignorar fallo de refresco; se procesará como sesión nula abajo
+    }
+  }
+
+  if (!user) {
+    clearAuthCookies(cookies);
+    return null;
+  }
+
+  const permissions = await getCmsUserPermissions(user.id);
+  if (!permissions || !permissions.isActive) {
+    return null;
+  }
+
+  return {
+    id: permissions.id,
+    email: permissions.email,
+    role: permissions.role,
+    dbRole: permissions.dbRole,
+    areaScope: permissions.areaScope,
+    canPublish: permissions.canPublish,
+  };
 }
 
 function readCookie(cookieHeader: string, cookieName: string): string | null {
@@ -68,7 +305,7 @@ export function extractBearerOrCookieToken(request: Request): string | null {
   const cookieHeader = request.headers.get('cookie') || '';
   if (!cookieHeader) return null;
 
-  for (const cookieName of ['cms-access-token', 'sb-access-token']) {
+  for (const cookieName of [CMS_AUTH_COOKIES.ACCESS_TOKEN, 'cms-access-token']) {
     const value = readCookie(cookieHeader, cookieName);
     if (value && value.length >= 20) return value;
   }
@@ -80,6 +317,29 @@ export async function resolveCmsActor(
   request: Request,
   locals?: Record<string, unknown>,
 ): Promise<CmsActor> {
+  // 1. Reutilizar `locals.user` inyectado por el middleware de CMS-10 (#187)
+  if (locals && 'user' in locals && locals.user !== undefined) {
+    if (locals.user === null) {
+      throw new CmsError(
+        'unauthorized',
+        'No autorizado. Inicia sesión en el CMS para continuar.',
+        401,
+      );
+    }
+    if (!isCmsSessionUser(locals.user)) {
+      throw new CmsError('unauthorized', 'Contexto de sesión CMS inválido.', 401);
+    }
+    if ((locals.user as { isActive?: unknown }).isActive === false) {
+      throw new CmsError(
+        'forbidden',
+        'Tu cuenta se encuentra desactivada en el CMS.',
+        403,
+      );
+    }
+    return sessionUserToCmsActor(locals.user);
+  }
+
+  // 2. Retrocompatibilidad con `locals.cmsActor`
   if (locals && 'cmsActor' in locals && locals.cmsActor !== undefined) {
     if (!isCmsActor(locals.cmsActor)) {
       throw new CmsError('unauthorized', 'Contexto de sesión CMS inválido.', 401);
@@ -94,6 +354,7 @@ export async function resolveCmsActor(
     return locals.cmsActor;
   }
 
+  // 3. Fallback cuando la ruta se invoca sin middleware previo
   const token = extractBearerOrCookieToken(request);
   if (!token) {
     throw new CmsError(
@@ -128,7 +389,7 @@ export async function resolveCmsActor(
     );
   }
 
-  if (!perm || !perm.is_active || !isCmsRole(perm.role) || !isCmsAreaScope(perm.area_scope)) {
+  if (!perm || !perm.is_active || !isCmsDbRole(perm.role) || !isCmsAreaScope(perm.area_scope)) {
     throw new CmsError(
       'forbidden',
       'Tu cuenta no tiene permisos activos asignados en el CMS.',

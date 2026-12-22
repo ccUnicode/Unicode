@@ -13,6 +13,8 @@ after(() => server.close());
 
 const validation = await server.ssrLoadModule('/src/lib/cms/events-validation.ts');
 const service = await server.ssrLoadModule('/src/lib/cms/events-service.ts');
+const auth = await server.ssrLoadModule('/src/lib/cms/auth.ts');
+const clientHelpers = await server.ssrLoadModule('/src/lib/cms/client.ts');
 const { CmsError } = await server.ssrLoadModule('/src/lib/cms/errors.ts');
 const indexRoute = await server.ssrLoadModule('/src/pages/api/cms/events/index.ts');
 const detailRoute = await server.ssrLoadModule('/src/pages/api/cms/events/[id].ts');
@@ -20,6 +22,10 @@ const statusRoute = await server.ssrLoadModule('/src/pages/api/cms/events/[id]/s
 
 const cmsMigrationSql = await readFile(
   new URL('../supabase/migrations/20261122_cms_core.sql', import.meta.url),
+  'utf8',
+);
+const cmsIncrementalMigrationSql = await readFile(
+  new URL('../supabase/migrations/20261124_cms_events_rpc_and_audit_hardening.sql', import.meta.url),
   'utf8',
 );
 
@@ -102,6 +108,7 @@ async function createPgliteCmsHarness(t) {
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO authenticated;
   `);
   await db.exec(cmsMigrationSql);
+  await db.exec(cmsIncrementalMigrationSql);
 
   for (const [key, actor] of Object.entries(ACTORS)) {
     await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [
@@ -952,4 +959,138 @@ test('validator rejects attendees_count above PostgreSQL int32 max and RPCs enfo
     (err) => err instanceof CmsError && err.code === 'forbidden' && err.status === 403,
   );
   assert.equal((await repository.getById(draft.id)).status, 'draft');
+});
+
+test('incremental migration upgrades a CMS-9 database without re-running 20261122_cms_core.sql', async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.waitReady;
+  await db.exec(`
+    CREATE ROLE anon;
+    CREATE ROLE authenticated;
+    CREATE ROLE service_role BYPASSRLS;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO authenticated;
+  `);
+
+  // Simular una base que ya ejecutó CMS-9 original (sin las RPCs ni triggers endurecidos)
+  await db.exec(cmsMigrationSql);
+  await db.exec(`
+    DROP TRIGGER IF EXISTS trg_cms_events_audit_direct ON public.cms_events;
+    DROP TRIGGER IF EXISTS trg_cms_events_enforce_status_transition ON public.cms_events;
+    DROP FUNCTION IF EXISTS public.cms_events_audit_direct_write();
+    DROP FUNCTION IF EXISTS public.cms_events_enforce_status_transition();
+    DROP FUNCTION IF EXISTS public.cms_event_create(jsonb, uuid, text, text);
+    DROP FUNCTION IF EXISTS public.cms_event_update(uuid, public.cms_content_status, jsonb, uuid, text, text[]);
+    DROP FUNCTION IF EXISTS public.cms_event_transition_status(uuid, public.cms_content_status, public.cms_content_status, text, uuid, text, text, text);
+    DROP FUNCTION IF EXISTS public.cms_event_delete(uuid, uuid, text);
+    DROP FUNCTION IF EXISTS public.cms_admin_board_members();
+  `);
+
+  await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [
+    ACTORS.directorId.userId,
+    ACTORS.directorId.email,
+  ]);
+  await db.query(
+    'INSERT INTO public.cms_user_permissions (user_id, email, role, area_scope, is_active) VALUES ($1, $2, $3, $4, true)',
+    [ACTORS.directorId.userId, ACTORS.directorId.email, 'director', 'ID'],
+  );
+
+  // Aplicar únicamente la migración incremental de CMS-13
+  await db.exec(cmsIncrementalMigrationSql);
+
+  const created = await db.query(
+    'SELECT public.cms_event_create($1::jsonb, $2::uuid, $3::text, $4::text) AS data',
+    [
+      JSON.stringify({ ...validEventPayload({ title: 'Evento Upgrade Incremental' }), slug: 'evento-upgrade-inc', status: 'draft' }),
+      ACTORS.directorId.userId,
+      ACTORS.directorId.email,
+      ACTORS.directorId.role,
+    ],
+  );
+  const eventId = created.rows[0].data.id;
+
+  // Edición directa con el mismo estado debe registrarse en cms_audit_logs
+  await db.exec(
+    `SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub', '${ACTORS.directorId.userId}', false);`,
+  );
+  await db.query(
+    "UPDATE public.cms_events SET title = 'Evento Editado Directamente' WHERE id = $1",
+    [eventId],
+  );
+  await db.query("UPDATE public.cms_events SET status = 'published' WHERE id = $1", [eventId]);
+  await assert.rejects(
+    () => db.query("UPDATE public.cms_events SET status = 'pending_review' WHERE id = $1", [eventId]),
+    /invalid_transition/,
+  );
+  await db.exec("RESET ROLE; SELECT set_config('request.jwt.claim.sub', '', false);");
+
+  const logs = await db.query(
+    'SELECT action, from_status, to_status, actor_email FROM public.cms_audit_logs WHERE entity_id = $1 ORDER BY created_at ASC, id ASC',
+    [eventId],
+  );
+  assert.deepEqual(logs.rows, [
+    { action: 'create', from_status: null, to_status: 'draft', actor_email: ACTORS.directorId.email },
+    { action: 'update', from_status: 'draft', to_status: 'draft', actor_email: ACTORS.directorId.email },
+    { action: 'approve_publish', from_status: 'draft', to_status: 'published', actor_email: ACTORS.directorId.email },
+  ]);
+});
+
+test('resolveCmsActor reuses middleware locals.user even when request has stale cookie and aligns with CMS-10 helpers', async () => {
+  const staleCookieReq = new Request('http://localhost:4321/api/cms/events', {
+    headers: { cookie: 'sb-access-token=stale-expired-token-value-123456' },
+  });
+
+  // 1. locals.user presente: se reutiliza sin releer la cookie anterior
+  const resolved = await auth.resolveCmsActor(staleCookieReq, {
+    user: {
+      id: ACTORS.dcc.userId,
+      email: ACTORS.dcc.email,
+      role: 'approver',
+      dbRole: 'dcc',
+      areaScope: 'ALL',
+      canPublish: true,
+    },
+  });
+  assert.deepEqual(resolved, ACTORS.dcc);
+
+  // 2. locals.user === null: rechaza con 401 sin fallback a cookie vieja
+  await assert.rejects(
+    () => auth.resolveCmsActor(staleCookieReq, { user: null }),
+    (err) => err instanceof CmsError && err.status === 401 && err.code === 'unauthorized',
+  );
+
+  // 3. Ruta API reutiliza locals.user y devuelve 403 en DELETE para dcc
+  const resForbiddenDelete = await detailRoute.DELETE({
+    request: new Request('http://localhost:4321/api/cms/events/11111111-1111-4111-8111-111111111111', {
+      method: 'DELETE',
+      headers: { cookie: 'sb-access-token=stale-expired-token-value-123456' },
+    }),
+    params: { id: '11111111-1111-4111-8111-111111111111' },
+    locals: {
+      user: {
+        id: ACTORS.dcc.userId,
+        email: ACTORS.dcc.email,
+        role: 'approver',
+        dbRole: 'dcc',
+        areaScope: 'ALL',
+        canPublish: true,
+      },
+    },
+  });
+  assert.equal(resForbiddenDelete.status, 403);
+
+  // 4. Helpers compartidos con CMS-10 (#187)
+  assert.deepEqual(auth.mapDbRoleToAppRole('director'), { role: 'approver', canPublish: true });
+  assert.deepEqual(auth.mapDbRoleToAppRole('delegate'), { role: 'editor', canPublish: false });
+  assert.equal(auth.CMS_AUTH_COOKIES.ACCESS_TOKEN, 'sb-access-token');
+
+  const okRes = clientHelpers.cmsResponse({ ok: true }, 200);
+  const okBody = await okRes.json();
+  assert.equal(okBody.success, true);
+  assert.equal(okBody.data.ok, true);
+
+  const errRes = clientHelpers.cmsError('UNAUTHORIZED', 'No autorizado', 401);
+  const errBody = await errRes.json();
+  assert.equal(errBody.success, false);
+  assert.equal(errBody.error.code, 'UNAUTHORIZED');
 });

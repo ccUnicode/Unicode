@@ -1,7 +1,11 @@
 /**
- * Contratos de tipos estrictos para el módulo CMS Unicode (`cms_*`).
- * Alineado con `supabase/migrations/20261122_cms_core.sql`.
+ * Contratos de tipos estrictos unificados para el módulo CMS Unicode (`cms_*`).
+ * Alineado con `#187` (CMS-10: Auth/Middleware) y `supabase/migrations/20261122_cms_core.sql`.
  */
+
+// ------------------------------------------------------------------------------
+// 1. Estados Editoriales y Ciclo de Vida de Contenido
+// ------------------------------------------------------------------------------
 
 export const CMS_CONTENT_STATUSES = [
   'draft',
@@ -10,11 +14,26 @@ export const CMS_CONTENT_STATUSES = [
   'archived',
 ] as const;
 
-export type CmsContentStatus = (typeof CMS_CONTENT_STATUSES)[number];
+export type CmsEditorialStatus = (typeof CMS_CONTENT_STATUSES)[number];
+export type CmsContentStatus = CmsEditorialStatus;
 
-export const CMS_ROLES = ['admin', 'dcc', 'director', 'delegate'] as const;
+export const CMS_ALLOWED_STATUS_TRANSITIONS: Record<
+  CmsEditorialStatus,
+  readonly CmsEditorialStatus[]
+> = {
+  draft: ['pending_review', 'published', 'archived'],
+  pending_review: ['draft', 'published', 'archived'],
+  published: ['draft', 'archived'],
+  archived: ['draft', 'published'],
+};
 
-export type CmsRole = (typeof CMS_ROLES)[number];
+// ------------------------------------------------------------------------------
+// 2. Roles, Permisos y Alcance por Área (RBAC Desacoplado)
+// ------------------------------------------------------------------------------
+
+/** Áreas oficiales de UNICODE */
+export const CMS_AREA_IDS = ['ID', 'RRPP', 'GTH', 'ACD', 'DCC', 'LGE', 'FIN'] as const;
+export type CmsAreaId = (typeof CMS_AREA_IDS)[number];
 
 export const CMS_AREA_SCOPES = [
   'ALL',
@@ -28,6 +47,51 @@ export const CMS_AREA_SCOPES = [
 ] as const;
 
 export type CmsAreaScope = (typeof CMS_AREA_SCOPES)[number];
+
+/** Roles del sistema CMS (capa lógica de aplicación — compatible con CMS-10 / #187) */
+export type CmsRole = 'admin' | 'approver' | 'editor';
+
+/** Roles físicos en la base de datos (`public.cms_user_permissions.role`) */
+export const CMS_DB_ROLES = ['admin', 'dcc', 'director', 'delegate'] as const;
+export const CMS_ROLES = CMS_DB_ROLES;
+export type CmsDbRole = (typeof CMS_DB_ROLES)[number];
+
+/** Permisos del usuario CMS en capa de aplicación (CMS-10 / #187) */
+export interface CmsUserPermissions {
+  id: string;
+  email: string;
+  name?: string | null;
+  role: CmsRole;
+  dbRole?: CmsDbRole;
+  areaScope: CmsAreaScope;
+  canPublish: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Usuario autenticado inyectado en `Astro.locals.user` por `src/middleware.ts` (#187) */
+export interface CmsSessionUser {
+  id: string;
+  email: string;
+  role: CmsRole;
+  dbRole?: CmsDbRole;
+  areaScope: CmsAreaScope;
+  canPublish: boolean;
+}
+
+/** Actor operativo usado por los servicios backend de dominio (`cms_events`, etc.) */
+export interface CmsActor {
+  userId: string;
+  email: string;
+  role: CmsDbRole;
+  area_scope: CmsAreaScope;
+  is_active: boolean;
+}
+
+// ------------------------------------------------------------------------------
+// 3. Módulo de Eventos (`cms_events`)
+// ------------------------------------------------------------------------------
 
 export const CMS_EVENT_CATEGORIES = [
   'Hackathon',
@@ -55,14 +119,91 @@ export const CMS_AUDIT_ACTIONS = [
 
 export type CmsAuditAction = (typeof CMS_AUDIT_ACTIONS)[number];
 
-export interface CmsActor {
-  userId: string;
-  email: string;
-  role: CmsRole;
-  area_scope: CmsAreaScope;
-  is_active: boolean;
+export type CmsEventType = 'upcoming' | 'completed';
+
+export interface CmsEventSpeaker {
+  name: string;
+  role?: string | null;
+  company?: string | null;
+  image?: string | null;
 }
 
+/** Modelo de aplicación para eventos del CMS (CMS-2 / CMS-10) */
+export interface CmsEvent {
+  id: string;
+  title: string;
+  slug: string;
+  topic?: string | null;
+  description: string;
+  shortDescription?: string | null;
+  eventType: CmsEventType;
+  status: CmsEditorialStatus;
+  date: string;
+  time?: string | null;
+  location: string;
+  category?: string | null;
+  attendees?: number | null;
+  speakers: CmsEventSpeaker[];
+  image: string;
+  backgroundImage?: string | null;
+  registrationUrl?: string | null;
+  externalLink?: string | null;
+  highlights?: string[] | null;
+  areaScope: CmsAreaScope;
+  featuredInHome: boolean;
+  homeOrder?: number | null;
+  createdBy: string;
+  approvedBy?: string | null;
+  publishedAt?: string | null;
+  archivedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateCmsEventInput {
+  title: string;
+  slug?: string;
+  topic?: string;
+  description: string;
+  shortDescription?: string;
+  eventType: CmsEventType;
+  date: string;
+  time?: string;
+  location: string;
+  category?: string;
+  speakers?: CmsEventSpeaker[];
+  image: string;
+  backgroundImage?: string;
+  registrationUrl?: string;
+  externalLink?: string;
+  highlights?: string[];
+  areaScope: CmsAreaScope;
+  featuredInHome?: boolean;
+}
+
+export interface UpdateCmsEventInput extends Partial<CreateCmsEventInput> {
+  id: string;
+}
+
+export interface TransitionCmsEventStatusInput {
+  id: string;
+  targetStatus: CmsEditorialStatus;
+  reason?: string;
+}
+
+export interface CmsEventFilterParams {
+  status?: CmsEditorialStatus;
+  eventType?: CmsEventType;
+  areaScope?: CmsAreaScope;
+  featuredInHome?: boolean;
+  search?: string;
+  limit?: number;
+  offset?: number;
+  orderBy?: 'date' | 'createdAt' | 'homeOrder';
+  orderDirection?: 'asc' | 'desc';
+}
+
+/** Modelo físico `public.cms_events` (CMS-13) */
 export interface CmsEventRow {
   id: string;
   slug: string;
@@ -164,6 +305,53 @@ export interface CmsPaginatedResult<T> {
   pagination: CmsPaginationMeta;
 }
 
+// ------------------------------------------------------------------------------
+// 4. Módulo de Convocatoria Pública (`recruitment_config.settings`)
+// ------------------------------------------------------------------------------
+
+export interface CmsCallScheduleStage {
+  id: string;
+  title: string;
+  description?: string;
+  startDate: string;
+  endDate: string;
+  status: 'upcoming' | 'active' | 'completed';
+  order: number;
+}
+
+export interface CmsCallAreaRequirement {
+  areaId: CmsAreaId;
+  name: string;
+  description: string;
+  requirements: string[];
+  profiles: string[];
+  quota?: number | null;
+  enabled: boolean;
+}
+
+export interface CmsCallPublicSettings {
+  enabled: boolean;
+  title: string;
+  subtitle?: string;
+  heroDescription?: string;
+  opensAt: string | null;
+  closesAt: string | null;
+  extensionAt: string | null;
+  scheduleStages: CmsCallScheduleStage[];
+  areaRequirements: CmsCallAreaRequirement[];
+  registrationUrl?: string | null;
+  bannerImageUrl?: string | null;
+}
+
+export interface UpdateCmsCallPublicSettingsInput {
+  settings: Partial<CmsCallPublicSettings>;
+  reason: string;
+}
+
+// ------------------------------------------------------------------------------
+// 5. Auditoría y Trazabilidad (`cms_audit_logs`)
+// ------------------------------------------------------------------------------
+
 export interface CmsAuditLogInsert {
   entity_type: string;
   entity_id: string;
@@ -180,3 +368,47 @@ export interface CmsAuditLogRow extends CmsAuditLogInsert {
   id: string;
   created_at: string;
 }
+
+export interface CmsAuditLogEntry {
+  id: string;
+  entityType: 'event' | 'call_config' | 'user_permission';
+  entityId: string;
+  action: CmsAuditAction;
+  actorId: string;
+  actorEmail: string;
+  beforeValue?: Record<string, unknown> | null;
+  afterValue?: Record<string, unknown> | null;
+  reason?: string | null;
+  createdAt: string;
+}
+
+// ------------------------------------------------------------------------------
+// 6. Respuestas de API y Cabeceras de Rendimiento SWR (CMS-10 / #187)
+// ------------------------------------------------------------------------------
+
+export interface CmsApiResponse<T> {
+  success: boolean;
+  data?: T;
+  error?: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+  meta?: {
+    timestamp: string;
+    total?: number;
+    limit?: number;
+    offset?: number;
+  };
+}
+
+export const CMS_CACHE_HEADERS = {
+  PUBLIC_DYNAMIC: {
+    'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=600',
+  },
+  ADMIN_PRIVATE: {
+    'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
+    Pragma: 'no-cache',
+    Expires: '0',
+  },
+} as const;
