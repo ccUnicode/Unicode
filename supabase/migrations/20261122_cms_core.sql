@@ -649,6 +649,10 @@ BEGIN
         RAISE EXCEPTION 'forbidden: Tu cuenta no tiene acceso activo al CMS.';
     END IF;
 
+    IF p_actor_email IS NOT NULL AND lower(btrim(p_actor_email)) <> v_actor.email THEN
+        RAISE EXCEPTION 'forbidden: El correo del actor no coincide con los permisos registrados.';
+    END IF;
+
     IF v_actor.area_scope <> 'ALL' AND v_actor.area_scope IS DISTINCT FROM v_target_area THEN
         RAISE EXCEPTION 'forbidden: Tu cuenta (%) no tiene permisos sobre eventos del área %.',
             v_actor.area_scope, v_target_area;
@@ -728,12 +732,12 @@ BEGIN
         NULL,
         v_created.status,
         p_actor_id,
-        p_actor_email,
+        v_actor.email,
         v_created.area_scope,
         jsonb_build_object(
             'slug', v_created.slug,
             'title', v_created.title,
-            'role', p_actor_role
+            'role', v_actor.role
         )
     );
 
@@ -766,6 +770,10 @@ BEGIN
 
     IF NOT FOUND OR NOT v_actor.is_active THEN
         RAISE EXCEPTION 'forbidden: Tu cuenta no tiene acceso activo al CMS.';
+    END IF;
+
+    IF p_actor_email IS NOT NULL AND lower(btrim(p_actor_email)) <> v_actor.email THEN
+        RAISE EXCEPTION 'forbidden: El correo del actor no coincide con los permisos registrados.';
     END IF;
 
     SELECT * INTO v_current
@@ -839,7 +847,7 @@ BEGIN
         v_current.status,
         v_updated.status,
         p_actor_id,
-        p_actor_email,
+        v_actor.email,
         v_updated.area_scope,
         jsonb_build_object(
             'slug', v_updated.slug,
@@ -869,9 +877,10 @@ SET search_path = public
 SET app.cms_audit_handled = 'true'
 AS $$
 DECLARE
-    v_actor   public.cms_user_permissions;
-    v_current public.cms_events;
-    v_updated public.cms_events;
+    v_actor           public.cms_user_permissions;
+    v_current         public.cms_events;
+    v_updated         public.cms_events;
+    v_expected_action text;
 BEGIN
     SELECT * INTO v_actor
     FROM public.cms_user_permissions
@@ -880,6 +889,10 @@ BEGIN
 
     IF NOT FOUND OR NOT v_actor.is_active THEN
         RAISE EXCEPTION 'forbidden: Tu cuenta no tiene acceso activo al CMS.';
+    END IF;
+
+    IF p_actor_email IS NOT NULL AND lower(btrim(p_actor_email)) <> v_actor.email THEN
+        RAISE EXCEPTION 'forbidden: El correo del actor no coincide con los permisos registrados.';
     END IF;
 
     SELECT * INTO v_current
@@ -904,6 +917,24 @@ BEGIN
 
     IF v_current.status IS DISTINCT FROM p_expected_status THEN
         RAISE EXCEPTION 'status_conflict: El estado del evento cambió concurrentemente.';
+    END IF;
+
+    IF p_next_status = 'pending_review' THEN
+        v_expected_action := 'submit_review';
+    ELSIF p_next_status = 'published' THEN
+        v_expected_action := 'approve_publish';
+    ELSIF p_next_status = 'archived' THEN
+        v_expected_action := 'archive';
+    ELSIF v_current.status = 'archived' AND p_next_status = 'draft' THEN
+        v_expected_action := 'restore';
+    ELSE
+        v_expected_action := 'reject_to_draft';
+    END IF;
+
+    IF p_action IS DISTINCT FROM v_expected_action THEN
+        RAISE EXCEPTION 'invalid_transition: La acción de auditoría % no corresponde a la transición % -> %.',
+            p_action, v_current.status, p_next_status
+            USING ERRCODE = 'check_violation';
     END IF;
 
     UPDATE public.cms_events
@@ -935,16 +966,16 @@ BEGIN
     VALUES (
         'cms_events',
         v_updated.id,
-        p_action,
+        v_expected_action,
         v_current.status,
         v_updated.status,
         p_actor_id,
-        p_actor_email,
+        v_actor.email,
         v_updated.area_scope,
         jsonb_strip_nulls(jsonb_build_object(
             'slug', v_updated.slug,
             'title', v_updated.title,
-            'role', p_actor_role,
+            'role', v_actor.role,
             'review_comment', p_review_comment
         ))
     );
@@ -977,6 +1008,10 @@ BEGIN
         RAISE EXCEPTION 'forbidden: Solo un administrador global activo (admin) puede eliminar eventos definitivamente.';
     END IF;
 
+    IF p_actor_email IS NOT NULL AND lower(btrim(p_actor_email)) <> v_actor.email THEN
+        RAISE EXCEPTION 'forbidden: El correo del actor no coincide con los permisos registrados.';
+    END IF;
+
     SELECT * INTO v_current
     FROM public.cms_events
     WHERE id = p_id
@@ -1006,7 +1041,7 @@ BEGIN
         v_current.status,
         NULL,
         p_actor_id,
-        p_actor_email,
+        v_actor.email,
         v_current.area_scope,
         jsonb_build_object(
             'slug', v_current.slug,

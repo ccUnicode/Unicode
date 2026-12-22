@@ -821,6 +821,23 @@ $$;
 REVOKE ALL ON FUNCTION public.cms_current_permission() FROM public;
 GRANT EXECUTE ON FUNCTION public.cms_current_permission() TO authenticated, service_role;
 
+CREATE OR REPLACE FUNCTION public.cms_current_actor()
+RETURNS TABLE (user_id uuid, email text, role varchar, area_scope varchar)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT p.user_id, p.email, p.role, p.area_scope
+    FROM public.cms_user_permissions p
+    WHERE p.user_id = auth.uid()
+      AND p.is_active = true
+    LIMIT 1;
+$$;
+
+REVOKE ALL ON FUNCTION public.cms_current_actor() FROM public;
+GRANT EXECUTE ON FUNCTION public.cms_current_actor() TO authenticated, service_role;
+
 -- 8. Seguridad a Nivel de Fila (RLS obligatorio)
 ALTER TABLE public.cms_user_permissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cms_events ENABLE ROW LEVEL SECURITY;
@@ -964,10 +981,16 @@ CREATE POLICY "Insercion de auditoria CMS para personal activo"
     FOR INSERT
     TO authenticated
     WITH CHECK (
-        EXISTS (
-            SELECT 1 FROM public.cms_current_permission() cp
-            WHERE cp.area_scope = 'ALL'
-               OR cp.area_scope = cms_audit_logs.area_scope
+        cms_audit_logs.entity_type <> 'cms_events'
+        AND EXISTS (
+            SELECT 1 FROM public.cms_current_actor() ca
+            WHERE cms_audit_logs.actor_id = ca.user_id
+              AND lower(cms_audit_logs.actor_email) = ca.email
+              AND (ca.area_scope = 'ALL' OR ca.area_scope = cms_audit_logs.area_scope)
+              AND (
+                  ca.role <> 'delegate'
+                  OR cms_audit_logs.action IN ('create', 'update', 'submit_review', 'reject_to_draft')
+              )
         )
     );
 ```
