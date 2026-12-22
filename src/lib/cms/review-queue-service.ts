@@ -25,7 +25,9 @@ import {
 import { getCmsServiceClient } from './client';
 import {
   assertCmsActorActive,
+  assertCmsAreaAccess,
   getCmsEditorialCapabilities,
+  resolveEditorialTransition,
   validateRejectionComment,
   validateReviewComment,
 } from './editorial-workflow';
@@ -33,7 +35,6 @@ import { CmsError } from './errors';
 import {
   createSupabaseCmsEventsRepository,
   getCmsEventById,
-  transitionCmsEventStatus,
   type CmsEventsRepository,
 } from './events-service';
 import { validateUuid } from './events-validation';
@@ -413,16 +414,49 @@ export async function decideReviewItem(
   }
 
   const nextStatus = validatedInput.decision === 'approve' ? 'published' : 'draft';
-  const action: CmsAuditAction =
-    validatedInput.decision === 'approve' ? 'approve_publish' : 'reject_to_draft';
-
-  const updated = await transitionCmsEventStatus(
+  const action: CmsAuditAction = resolveEditorialTransition(
     actor,
-    validId,
+    'pending_review',
     nextStatus,
-    validatedInput.review_comment,
-    eventsRepository,
+    {
+      entityAreaScope: existing.area_scope,
+      reviewComment: validatedInput.review_comment,
+    },
   );
+
+  let updated: CmsEventRow;
+  try {
+    updated = await eventsRepository.transitionStatus(
+      validId,
+      'pending_review',
+      nextStatus,
+      action,
+      {
+        actorId: actor.userId,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        reviewComment: validatedInput.review_comment,
+      },
+    );
+  } catch (error) {
+    if (error instanceof CmsError && error.code === 'status_conflict') {
+      const latest = await eventsRepository.getById(validId);
+      if (!latest) {
+        throw new CmsError(
+          'not_found',
+          'No se encontró el evento para procesar la revisión.',
+          404,
+        );
+      }
+      assertCmsAreaAccess(actor, latest.area_scope, 'eventos');
+      throw new CmsError(
+        'status_conflict',
+        `El registro ya no está pendiente de revisión porque otro revisor modificó su estado (estado actual: '${latest.status}').`,
+        409,
+      );
+    }
+    throw error;
+  }
 
   return {
     data: updated,

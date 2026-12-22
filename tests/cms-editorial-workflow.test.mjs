@@ -723,3 +723,125 @@ test('API routes enforce 401 without session, 403 for delegate decision or cross
   });
   assert.equal(rejectNoCommentRes.status, 400);
 });
+
+test('concurrent review decisions enforce atomic pending_review precondition and never publish a rejected draft', async (t) => {
+  const { eventsRepository } = await createPgliteEditorialHarness(t);
+
+  // Caso A: carrera intercalada — otro revisor devuelve a draft justo antes de que approve ejecute la escritura
+  const interleavedEvent = await eventsService.createCmsEvent(
+    ACTORS.delegateId,
+    validEventPayload({ title: 'Evento Carrera Intercalada', status: 'pending_review' }),
+    eventsRepository,
+  );
+  let intercepted = false;
+  const racingApproveRepo = {
+    ...eventsRepository,
+    async transitionStatus(id, expectedStatus, nextStatus, action, audit) {
+      if (!intercepted) {
+        intercepted = true;
+        await reviewQueueService.decideReviewItem(
+          ACTORS.dcc,
+          'cms_events',
+          id,
+          'reject',
+          'Devuelto a borrador por DCC antes de aprobar',
+          { eventsRepository },
+        );
+      }
+      return await eventsRepository.transitionStatus(id, expectedStatus, nextStatus, action, audit);
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      reviewQueueService.decideReviewItem(
+        ACTORS.directorId,
+        'cms_events',
+        interleavedEvent.id,
+        'approve',
+        undefined,
+        { eventsRepository: racingApproveRepo },
+      ),
+    (err) => err instanceof CmsError && err.status === 409 && err.code === 'status_conflict',
+  );
+  assert.equal((await eventsRepository.getById(interleavedEvent.id)).status, 'draft');
+
+  // Caso B: dos decisiones simultáneas con Promise.allSettled contra PGlite
+  const parallelEvent = await eventsService.createCmsEvent(
+    ACTORS.delegateId,
+    validEventPayload({ title: 'Evento Carrera Paralela', status: 'pending_review' }),
+    eventsRepository,
+  );
+  const outcomes = await Promise.allSettled([
+    reviewQueueService.decideReviewItem(
+      ACTORS.dcc,
+      'cms_events',
+      parallelEvent.id,
+      'reject',
+      'Observación concurrente de DCC',
+      { eventsRepository },
+    ),
+    reviewQueueService.decideReviewItem(
+      ACTORS.directorId,
+      'cms_events',
+      parallelEvent.id,
+      'approve',
+      undefined,
+      { eventsRepository },
+    ),
+  ]);
+
+  const fulfilled = outcomes.filter((o) => o.status === 'fulfilled');
+  const rejected = outcomes.filter((o) => o.status === 'rejected');
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.ok(rejected[0].reason instanceof CmsError);
+  assert.equal(rejected[0].reason.status, 409);
+  assert.equal(rejected[0].reason.code, 'status_conflict');
+
+  const finalRow = await eventsRepository.getById(parallelEvent.id);
+  const expectedFinalStatus = fulfilled[0].value.decision === 'approve' ? 'published' : 'draft';
+  assert.equal(finalRow.status, expectedFinalStatus);
+});
+
+test('review queue paginates pending items when more than 20 exist', async (t) => {
+  const { eventsRepository, reviewQueueRepository } = await createPgliteEditorialHarness(t);
+
+  for (let i = 1; i <= 22; i += 1) {
+    await eventsService.createCmsEvent(
+      ACTORS.delegateId,
+      validEventPayload({
+        title: `Evento Pendiente ${i}`,
+        slug: `evento-pendiente-${i}`,
+        status: 'pending_review',
+      }),
+      eventsRepository,
+    );
+  }
+
+  const page1 = await reviewQueueService.listPendingReviewItems(
+    ACTORS.directorId,
+    new URLSearchParams('page=1'),
+    reviewQueueRepository,
+  );
+  assert.equal(page1.data.length, 20);
+  assert.deepEqual(page1.pagination, {
+    page: 1,
+    pageSize: 20,
+    total: 22,
+    totalPages: 2,
+  });
+
+  const page2 = await reviewQueueService.listPendingReviewItems(
+    ACTORS.directorId,
+    new URLSearchParams('page=2'),
+    reviewQueueRepository,
+  );
+  assert.equal(page2.data.length, 2);
+  assert.deepEqual(page2.pagination, {
+    page: 2,
+    pageSize: 20,
+    total: 22,
+    totalPages: 2,
+  });
+});
