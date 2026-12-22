@@ -211,67 +211,79 @@ Formato estándar de respuesta de error:
 ---
 
 ### 6.1. `GET /api/cms/events`
-Retorna el listado paginado de eventos del CMS con filtros administrativos y editoriales.
+Retorna el listado paginado de eventos del CMS (`public.cms_events`) filtrando automáticamente por el `area_scope` del actor cuando su rol es `director` o `delegate`.
 
-*   **Autenticación**: Obligatoria (`admin`, `approver`, `editor`).
+*   **Autenticación**: Obligatoria (`admin`, `dcc`, `director`, `delegate`).
 *   **Parámetros de Consulta (Query Params)**:
     *   `status` *(opcional)*: `draft` | `pending_review` | `published` | `archived`.
-    *   `eventType` *(opcional)*: `upcoming` | `completed`.
-    *   `areaScope` *(opcional)*: `ID` | `RRPP` | `GTH` | `ACD` | `DCC` | `LGE` | `FIN`. Si el usuario no es `admin`, queda forzado a su propio `area_scope`.
-    *   `search` *(opcional)*: Búsqueda por coincidencia de texto en título, ponente o descripción.
-    *   `limit` *(opcional, default: 20)*: Cantidad de registros por página.
-    *   `offset` *(opcional, default: 0)*: Desplazamiento para paginación.
+    *   `category` *(opcional)*: `Hackathon` | `Workshop` | `Charla` | `Competencia` | `Panel` | `Integración` | `Social` | `Clase` | `Summit`.
+    *   `area_scope` *(opcional)*: `ALL` | `ID` | `RRPP` | `GTH` | `ACD` | `DCC` | `LGE` | `FIN`. Para `director` o `delegate`, si difiere de su propio `area_scope` retorna `403`.
+    *   `is_featured` *(opcional)*: `true` | `false`.
+    *   `search` *(opcional)*: Búsqueda por coincidencia parcial en `title`, `slug` o `speaker`.
+    *   `page` *(opcional, default: 1)*: Número de página (`>= 1`).
+    *   `pageSize` *(opcional, default: 20)*: Cantidad de registros por página (`1..100`).
 *   **Respuesta 200 OK**:
     ```json
     {
-      "success": true,
       "data": [
         {
           "id": "e3b0c442-98fc-1c14-9afb-4c2dd84f3c95",
-          "title": "Software Week 2026",
           "slug": "software-week-2026",
-          "eventType": "upcoming",
-          "status": "published",
-          "date": "2026-09-01T09:00:00.000Z",
-          "time": "09:00 AM – 05:00 PM",
+          "title": "Software Week 2026",
+          "summary": "Congreso anual de ingeniería y tecnología",
+          "description": "Congreso organizado por UNICODE en la FIIS-UNI.",
+          "event_date": "2026-09-01T09:00:00-05:00",
+          "end_date": "2026-09-05T18:00:00-05:00",
+          "display_date": "1 – 5 Set",
+          "time_range": "09:00 AM – 05:00 PM",
           "location": "Auditorio FIIS - UNI",
-          "areaScope": "DCC",
-          "image": "cms-media/events/software-week-banner.webp",
-          "publishedAt": "2026-08-20T14:30:00.000Z"
+          "category": "Workshop",
+          "area_scope": "DCC",
+          "speaker": "Ponentes invitados",
+          "thumbnail_url": "/events/software-week-banner.webp",
+          "external_url": "https://luma.com/software-week",
+          "attendees_count": 0,
+          "highlights": ["Software", "Networking"],
+          "is_featured": true,
+          "status": "published",
+          "published_at": "2026-08-20T14:30:00.000Z"
         }
       ],
-      "meta": { "total": 12, "limit": 20, "offset": 0, "timestamp": "2026-11-22T16:00:00.000Z" }
+      "pagination": { "page": 1, "pageSize": 20, "total": 12, "totalPages": 1 }
     }
     ```
 
 ---
 
 ### 6.2. `POST /api/cms/events`
-Crea un nuevo evento en estado `draft` (borrador).
+Crea un nuevo evento y registra la acción `'create'` en `cms_audit_logs`. Si `slug` no se envía, se autogenera en formato `kebab-case` desde `title`.
 
-*   **Autenticación**: Obligatoria (`admin` o `editor`/`approver` del área).
+*   **Autenticación**: Obligatoria (`admin`, `dcc`, `director` o `delegate` dentro de su `area_scope`). Un `delegate` solo puede crear en `draft` o `pending_review`.
 *   **Cabeceras Requeridas**: `Content-Type: application/json`
 *   **Cuerpo de la Petición (JSON)**:
     ```json
     {
       "title": "Taller de Introducción a Supabase",
       "slug": "taller-introduccion-supabase",
+      "summary": "Aprende Supabase desde cero con el equipo de ID.",
       "description": "Sesión práctica sobre diseño relacional y RLS en PostgreSQL.",
-      "shortDescription": "Aprende Supabase desde cero con el equipo de ID.",
-      "eventType": "upcoming",
-      "date": "2026-12-05T15:00:00.000Z",
-      "time": "03:00 PM – 05:00 PM",
+      "event_date": "2026-12-05T15:00:00-05:00",
+      "end_date": "2026-12-05T17:00:00-05:00",
+      "display_date": "5 Dic 2026",
+      "time_range": "03:00 PM – 05:00 PM",
       "location": "Virtual (Google Meet)",
-      "category": "Desarrollo",
-      "image": "cms-media/events/supabase-workshop.webp",
-      "registrationUrl": "https://luma.com/unicode-supabase",
-      "areaScope": "ID",
-      "speakers": [
-        { "name": "Alejandro Velarde", "role": "Líder de Desarrollo" }
-      ]
+      "category": "Workshop",
+      "area_scope": "ID",
+      "speaker": "Alejandro Velarde",
+      "thumbnail_url": "/events/supabase-workshop.webp",
+      "external_url": "https://luma.com/unicode-supabase",
+      "attendees_count": 0,
+      "highlights": ["Supabase", "PostgreSQL"],
+      "is_featured": false,
+      "status": "draft"
     }
     ```
-*   **Respuesta 201 Created**: Retorna el registro del evento creado con estado `draft`.
+*   **Respuesta 201 Created**: `{ "data": { ...eventoCreado } }`
 
 ---
 
@@ -280,52 +292,49 @@ Obtiene los metadatos completos de un evento específico por su identificador UU
 
 *   **Autenticación**: Obligatoria.
 *   **Respuestas**:
-    *   **200 OK**: Retorna la entidad `CmsEvent`.
+    *   **200 OK**: `{ "data": { ...CmsEvent } }`
     *   **404 Not Found**: Evento inexistente o sin permiso de lectura por `area_scope`.
 
 ---
 
-### 6.4. `PUT /api/cms/events/:id`
-Actualiza la información de un evento existente. Solo se permiten modificaciones sobre eventos en estado `draft` o `pending_review` (para eventos en `published`, una edición mayor requiere volver a `draft` o validación por aprobador).
+### 6.4. `PATCH /api/cms/events/:id`
+Actualiza los campos editables de un evento existente y registra `'update'` en `cms_audit_logs`. No admite modificar `status` directamente (usar `PATCH /api/cms/events/:id/status`).
 
-*   **Autenticación**: Obligatoria (Requiere que el `area_scope` del usuario coincida con el del evento o que el rol sea `admin`).
-*   **Cuerpo de la Petición (JSON)**: Payload parcial con los campos a modificar.
-*   **Respuesta 200 OK**: Retorna el registro actualizado.
+*   **Autenticación**: Obligatoria (Requiere que el `area_scope` del usuario coincida con el del evento o que el rol sea `admin`/`dcc`). Un `delegate` recibe `403 Forbidden` si el evento ya está en `published` o `archived`.
+*   **Cuerpo de la Petición (JSON)**: Payload parcial con los campos de `UpdateCmsEventInput`.
+*   **Respuesta 200 OK**: `{ "data": { ...eventoActualizado } }`
 
 ---
 
-### 6.5. `POST /api/cms/events/:id/transition`
-Ejecuta una transición formal en el ciclo de vida editorial del evento.
+### 6.5. `PATCH /api/cms/events/:id/status`
+Ejecuta una transición formal en el ciclo de vida editorial del evento respetando el flujo dual (1 paso para `admin`/`dcc`/`director`; 2 pasos para `delegate`).
 
 *   **Autenticación**:
-    *   Transición a `pending_review`: `editor`, `approver` o `admin`.
-    *   Transición a `published` o `archived`: Exclusivamente `approver` (director del área) o `admin`.
+    *   Transición entre `draft` ↔ `pending_review`: `delegate`, `director`, `dcc` o `admin`.
+    *   Publicación directa (`draft` → `published`), aprobación (`pending_review` → `published`) o archivado (`archived`): Exclusivamente `director` (en su área), `dcc` o `admin`.
 *   **Cuerpo de la Petición (JSON)**:
     ```json
     {
-      "targetStatus": "published",
-      "reason": "Contenido, enlaces de registro y banner validados por Dirección."
+      "status": "published",
+      "review_comment": "Contenido, enlaces de registro y banner validados por Dirección."
     }
     ```
 *   **Efectos Secundarios**:
-    *   Verifica que la transición esté en la matriz `CMS_ALLOWED_STATUS_TRANSITIONS`.
-    *   Registra una entrada en `cms_audit_logs` con `action: 'publish'`, `actorId`, `beforeValue` y `afterValue`.
-    *   Si el nuevo estado es `published`, actualiza `published_at = now()`.
+    *   Verifica la transición según la matriz de rol (`CMS_ALLOWED_TRANSITIONS_BY_ROLE`).
+    *   Registra una entrada en `cms_audit_logs` (`submit_review`, `approve_publish`, `reject_to_draft`, `archive`, `restore`) con `from_status`, `to_status` y `actor_id`.
+    *   Si el nuevo estado es `published`, actualiza `published_at = now()` y `reviewed_by`.
 *   **Respuestas**:
-    *   **200 OK**: Transición ejecutada con éxito.
-    *   **400 Bad Request**: Transición no permitida según el ciclo de vida (ej. pasar de `draft` directo a `published` sin revisión).
-    *   **403 Forbidden**: El rol del usuario no tiene privilegios de publicación (`canPublish = false`).
+    *   **200 OK**: `{ "data": { ...eventoActualizado } }`
+    *   **400 Bad Request**: Transición no permitida o estado igual al actual (`invalid_transition`).
+    *   **403 Forbidden**: El rol del usuario no tiene privilegios de publicación (`delegate` intentando publicar o archivar) o el evento pertenece a otra área.
 
 ---
 
 ### 6.6. `DELETE /api/cms/events/:id`
-Archiva o elimina un evento del CMS.
+Elimina definitivamente un evento del CMS y deja traza en `cms_audit_logs` (`metadata.operation = "hard_delete"`). Para retirar un evento sin borrarlo del historial, usar `PATCH /api/cms/events/:id/status` con `status: "archived"`.
 
-*   **Autenticación**: Exclusivamente `admin` o `approver`.
-*   **Comportamiento**:
-    *   Por defecto aplica **archivado lógico** (`status = 'archived'`).
-    *   Si se proporciona el query param `?permanent=true` (solo para `admin`), ejecuta el borrado físico (`DELETE`) eliminando también sus archivos asociados en el bucket de Storage.
-*   **Respuesta 200 OK**: Confirma el archivado o la eliminación.
+*   **Autenticación**: Exclusivamente `admin` (`area_scope = 'ALL'`).
+*   **Respuesta 200 OK**: `{ "deleted": true, "id": "..." }`
 
 ---
 
@@ -435,13 +444,11 @@ sequenceDiagram
     end
 ```
 
-### Invalidación Bajo Demanda tras Mutaciones
-Cuando un aprobador publica un evento en `/api/cms/events/:id/transition` o actualiza la convocatoria en `/api/cms/call-config`:
-1. El servidor procesa la mutación en Supabase.
-2. Emite una purga de caché por etiqueta (**Cache-Tag**):
-   * `cms:events` al publicar/archivar eventos.
-   * `cms:call-config` al alterar parámetros de convocatoria.
-3. La siguiente solicitud pública a `/events` o `/call` recibe el contenido recién publicado sin esperar a que transcurran los 60 segundos del ciclo ordinario.
+### Invalidación y Retraso Esperado tras Mutaciones
+1. Las vistas públicas `/events` y `/call` emiten las etiquetas `Cache-Tag` (`cms:events` y `cms:call-config`, respectivamente) mediante `applyPublicDynamicCache()`.
+2. En esta etapa **no se invoca una API externa de purga en Vercel/Cloudflare** tras cada mutación (`PATCH /api/cms/events/:id/status` o `PUT /api/cms/call-config`); la actualización se propaga por expiración del TTL de CDN:
+   * **Retraso esperado:** Hasta **60 segundos** (`s-maxage=60`) más **1 petición *stale*** dentro de la ventana `stale-while-revalidate=600` mientras el servidor revalida en segundo plano.
+3. Cuando se incorpore la purga activa bajo demanda por `Cache-Tag` (vía webhook o API de Vercel), cualquier fallo en la llamada de purga será **no bloqueante** (se registrará un warning en servidor y la vista se actualizará automáticamente al expirar el `s-maxage=60`).
 
 ---
 
