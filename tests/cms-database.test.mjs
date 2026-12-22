@@ -207,3 +207,74 @@ test('cms_events enforces editorial transition matrix at database level and reje
   const finalRow = await db.query('SELECT status FROM public.cms_events WHERE id = $1', [eventId]);
   assert.equal(finalRow.rows[0].status, 'published');
 });
+
+test('event RPCs derive actor_email from cms_user_permissions and validate transition action consistency', async (t) => {
+  const db = await createCmsDb(t);
+
+  const payload = JSON.stringify({
+    slug: 'rpc-identidad-real',
+    title: 'RPC Identidad Real',
+    description: 'Descripción',
+    event_date: '2026-12-20T18:00:00Z',
+    location: 'FIIS',
+    category: 'Workshop',
+    area_scope: 'ID',
+    thumbnail_url: '/img.webp',
+    status: 'draft',
+  });
+
+  // 1. Correo que no coincide con v_actor.email debe ser rechazado
+  await assert.rejects(
+    () =>
+      db.query(
+        'SELECT public.cms_event_create($1::jsonb, $2::uuid, $3::text, $4::text)',
+        [payload, USERS.delegateId.id, USERS.admin.email, 'delegate'],
+      ),
+    /forbidden:/,
+  );
+
+  // 2. Creación válida persiste v_actor.email y v_actor.role reales
+  const created = await db.query(
+    'SELECT public.cms_event_create($1::jsonb, $2::uuid, $3::text, $4::text) AS data',
+    [payload, USERS.delegateId.id, USERS.delegateId.email, 'admin'],
+  );
+  const eventId = created.rows[0].data.id;
+
+  // 3. p_action inconsistente con la transición (draft -> pending_review con approve_publish) falla
+  await assert.rejects(
+    () =>
+      db.query(
+        "SELECT public.cms_event_transition_status($1::uuid, 'draft', 'pending_review', 'approve_publish', $2::uuid, $3::text, 'delegate')",
+        [eventId, USERS.delegateId.id, USERS.delegateId.email],
+      ),
+    /invalid_transition:/,
+  );
+
+  // 4. Transición válida con correo inconsistente también falla
+  await assert.rejects(
+    () =>
+      db.query(
+        "SELECT public.cms_event_transition_status($1::uuid, 'draft', 'pending_review', 'submit_review', $2::uuid, $3::text, 'delegate')",
+        [eventId, USERS.delegateId.id, 'otro@ccunicode.org'],
+      ),
+    /forbidden:/,
+  );
+
+  // 5. Transición válida registra actor_email y role desde v_actor
+  await db.query(
+    "SELECT public.cms_event_transition_status($1::uuid, 'draft', 'pending_review', 'submit_review', $2::uuid, $3::text, 'admin')",
+    [eventId, USERS.delegateId.id, USERS.delegateId.email],
+  );
+
+  const logs = await db.query(
+    `SELECT action, actor_email, metadata->>'role' AS role
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_events' AND entity_id = $1
+     ORDER BY created_at ASC, id ASC`,
+    [eventId],
+  );
+  assert.deepEqual(logs.rows, [
+    { action: 'create', actor_email: USERS.delegateId.email, role: 'delegate' },
+    { action: 'submit_review', actor_email: USERS.delegateId.email, role: 'delegate' },
+  ]);
+});
