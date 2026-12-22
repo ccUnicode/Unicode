@@ -65,6 +65,7 @@ const REVIEW_AUDIT_COLUMNS = [
   'id',
   'entity_id',
   'action',
+  'to_status',
   'actor_id',
   'actor_email',
   'metadata',
@@ -96,16 +97,19 @@ export function buildPendingEventItem(
     | 'created_at'
     | 'updated_at'
   >,
-  auditLogsForEntity: readonly Pick<
+  auditLogsForEntity: readonly (Pick<
     CmsAuditLogRow,
     'id' | 'action' | 'actor_id' | 'actor_email' | 'metadata' | 'created_at'
-  >[],
+  > &
+    Partial<Pick<CmsAuditLogRow, 'to_status'>>)[],
 ): CmsPendingReviewItem {
   const latest = auditLogsForEntity[0] ?? null;
   const submitLog = auditLogsForEntity.find((entry) => entry.action === 'submit_review');
   const createLog = [...auditLogsForEntity]
     .reverse()
     .find((entry) => entry.action === 'create');
+  const createdAsPendingLog =
+    createLog?.to_status === 'pending_review' ? createLog : null;
 
   const latestAudit: CmsPendingReviewAuditSummary | null = latest
     ? {
@@ -135,7 +139,8 @@ export function buildPendingEventItem(
       (submitLog?.actor_id && submitLog.actor_id === event.created_by
         ? submitLog.actor_email
         : null),
-    submitted_at: submitLog?.created_at ?? event.updated_at,
+    submitted_at:
+      submitLog?.created_at ?? createdAsPendingLog?.created_at ?? event.created_at,
     created_at: event.created_at,
     updated_at: event.updated_at,
     latest_audit: latestAudit,

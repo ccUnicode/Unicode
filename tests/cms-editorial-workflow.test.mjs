@@ -252,7 +252,7 @@ async function createPgliteEditorialHarness(t) {
 
       const eventIds = events.map((ev) => ev.id);
       const auditRes = await db.query(
-        `SELECT id, entity_id, action, actor_id, actor_email, metadata, created_at
+        `SELECT id, entity_id, action, to_status, actor_id, actor_email, metadata, created_at
          FROM public.cms_audit_logs
          WHERE entity_type = 'cms_events'
            AND entity_id = ANY($1::uuid[])
@@ -844,4 +844,127 @@ test('review queue paginates pending items when more than 20 exist', async (t) =
     total: 22,
     totalPages: 2,
   });
+});
+
+test('submitted_at preserves creation time for directly-created pending_review events after edits and keeps submit_review time for draft submissions', async (t) => {
+  const { db, eventsRepository, reviewQueueRepository, auditRepository } =
+    await createPgliteEditorialHarness(t);
+
+  // Case 1: created directly in pending_review, then edited later
+  const directPending = await eventsService.createCmsEvent(
+    ACTORS.delegateId,
+    validEventPayload({
+      title: 'Evento Directo en Revisión',
+      slug: 'evento-directo-en-revision',
+      status: 'pending_review',
+    }),
+    eventsRepository,
+  );
+
+  const directAuditInitial = await auditService.listCmsAuditLogs(
+    ACTORS.directorId,
+    { entity_id: directPending.id },
+    auditRepository,
+  );
+  const directCreateLog = directAuditInitial.data.find((entry) => entry.action === 'create');
+  assert.ok(directCreateLog);
+  assert.equal(directCreateLog.to_status, 'pending_review');
+
+  const queueBeforeEdit = await reviewQueueService.listPendingReviewItems(
+    ACTORS.directorId,
+    {},
+    reviewQueueRepository,
+  );
+  const directItemBeforeEdit = queueBeforeEdit.data.find(
+    (item) => item.entity_id === directPending.id,
+  );
+  assert.ok(directItemBeforeEdit);
+  assert.equal(directItemBeforeEdit.submitted_at, directCreateLog.created_at);
+
+  await eventsService.updateCmsEvent(
+    ACTORS.delegateId,
+    directPending.id,
+    { summary: 'Resumen actualizado mientras sigue en revisión' },
+    eventsRepository,
+  );
+  await db.query(
+    `UPDATE public.cms_events
+     SET updated_at = created_at + interval '1 hour'
+     WHERE id = $1::uuid`,
+    [directPending.id],
+  );
+
+  const queueAfterEdit = await reviewQueueService.listPendingReviewItems(
+    ACTORS.directorId,
+    {},
+    reviewQueueRepository,
+  );
+  const directItemAfterEdit = queueAfterEdit.data.find(
+    (item) => item.entity_id === directPending.id,
+  );
+  assert.ok(directItemAfterEdit);
+  assert.equal(directItemAfterEdit.submitted_at, directCreateLog.created_at);
+  assert.notEqual(directItemAfterEdit.submitted_at, directItemAfterEdit.updated_at);
+
+  // Case 2: created as draft earlier, submitted later, then edited
+  const fromDraft = await eventsService.createCmsEvent(
+    ACTORS.delegateId,
+    validEventPayload({
+      title: 'Evento Enviado desde Borrador',
+      slug: 'evento-enviado-desde-borrador',
+      status: 'draft',
+    }),
+    eventsRepository,
+  );
+  await db.query(
+    `UPDATE public.cms_events
+     SET created_at = created_at - interval '2 hours'
+     WHERE id = $1::uuid`,
+    [fromDraft.id],
+  );
+  await db.query(
+    `UPDATE public.cms_audit_logs
+     SET created_at = created_at - interval '2 hours'
+     WHERE entity_id = $1::uuid AND action = 'create'`,
+    [fromDraft.id],
+  );
+
+  await eventsService.transitionCmsEventStatus(
+    ACTORS.delegateId,
+    fromDraft.id,
+    'pending_review',
+    'Listo para revisión',
+    eventsRepository,
+  );
+  await eventsService.updateCmsEvent(
+    ACTORS.delegateId,
+    fromDraft.id,
+    { summary: 'Ajuste menor tras envío a revisión' },
+    eventsRepository,
+  );
+  await db.query(
+    `UPDATE public.cms_events
+     SET updated_at = updated_at + interval '1 hour'
+     WHERE id = $1::uuid`,
+    [fromDraft.id],
+  );
+
+  const fromDraftAudit = await auditService.listCmsAuditLogs(
+    ACTORS.directorId,
+    { entity_id: fromDraft.id },
+    auditRepository,
+  );
+  const submitLog = fromDraftAudit.data.find((entry) => entry.action === 'submit_review');
+  assert.ok(submitLog);
+
+  const finalQueue = await reviewQueueService.listPendingReviewItems(
+    ACTORS.directorId,
+    {},
+    reviewQueueRepository,
+  );
+  const fromDraftItem = finalQueue.data.find((item) => item.entity_id === fromDraft.id);
+  assert.ok(fromDraftItem);
+  assert.equal(fromDraftItem.submitted_at, submitLog.created_at);
+  assert.notEqual(fromDraftItem.submitted_at, fromDraftItem.created_at);
+  assert.notEqual(fromDraftItem.submitted_at, fromDraftItem.updated_at);
 });

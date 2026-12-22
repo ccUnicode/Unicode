@@ -447,6 +447,22 @@ function formatLimaDate(isoString: string | null): string {
     const feedbackEl = document.getElementById('review-feedback');
     const pendingListEl = document.getElementById('pending-list');
     const countBadgeEl = document.getElementById('pending-count-badge');
+    let pendingRefreshTimer: number | null = null;
+    let deferredRefresh = false;
+    let lastRemainingTotal = 0;
+
+    function hasUnsavedRejectionDraft(): boolean {
+      if (!pendingListEl) return false;
+      const textareas = pendingListEl.querySelectorAll<HTMLTextAreaElement>(
+        '[data-reject-form]:not([hidden]) textarea[name="review_comment"]',
+      );
+      for (const textarea of textareas) {
+        if (textarea.value.trim().length > 0) {
+          return true;
+        }
+      }
+      return false;
+    }
 
     function showFeedback(message: string, tone: 'success' | 'error'): void {
       if (!feedbackEl) return;
@@ -492,27 +508,52 @@ function formatLimaDate(isoString: string | null): string {
       }
     }
 
-    function scheduleRefreshAfterDecision(remainingTotal: number): void {
+    function scheduleRefreshAfterDecision(remainingTotal: number): boolean {
+      lastRemainingTotal = remainingTotal;
+      if (pendingRefreshTimer !== null) {
+        window.clearTimeout(pendingRefreshTimer);
+        pendingRefreshTimer = null;
+      }
+
       if (!pendingListEl) {
-        window.setTimeout(() => window.location.reload(), 700);
-        return;
+        pendingRefreshTimer = window.setTimeout(() => window.location.reload(), 700);
+        return true;
       }
 
       const remainingCards = pendingListEl.querySelectorAll('[data-review-card]').length;
       if (remainingCards === 0) {
+        deferredRefresh = false;
         const currentPage = Number(pendingListEl.dataset.page || '1');
         const pageSize = Number(pendingListEl.dataset.pageSize || '20');
         if (currentPage > 1 && remainingTotal <= (currentPage - 1) * pageSize) {
           const params = new URLSearchParams(window.location.search);
           params.set('page', String(currentPage - 1));
           window.location.assign(`${window.location.pathname}?${params.toString()}`);
+          return true;
+        }
+        window.location.reload();
+        return true;
+      }
+
+      if (hasUnsavedRejectionDraft()) {
+        deferredRefresh = true;
+        return false;
+      }
+
+      deferredRefresh = false;
+      pendingRefreshTimer = window.setTimeout(() => {
+        pendingRefreshTimer = null;
+        if (hasUnsavedRejectionDraft()) {
+          deferredRefresh = true;
+          showFeedback(
+            'Recarga pospuesta para conservar tu borrador de devolución.',
+            'success',
+          );
           return;
         }
         window.location.reload();
-        return;
-      }
-
-      window.setTimeout(() => window.location.reload(), 700);
+      }, 700);
+      return true;
     }
 
     if (pendingListEl) {
@@ -537,11 +578,13 @@ function formatLimaDate(isoString: string | null): string {
               remainingTotal = Number.isFinite(current) && current > 0 ? current - 1 : 0;
               countBadgeEl.textContent = String(remainingTotal);
             }
+            const willReload = scheduleRefreshAfterDecision(remainingTotal);
             showFeedback(
-              'Evento aprobado y publicado correctamente. Actualizando bandeja…',
+              willReload
+                ? 'Evento aprobado y publicado correctamente. Actualizando bandeja…'
+                : 'Evento aprobado y publicado correctamente. Recarga pospuesta para conservar tu borrador de devolución.',
               'success',
             );
-            scheduleRefreshAfterDecision(remainingTotal);
           } catch (err) {
             setCardBusy(card, false);
             showFeedback(
@@ -560,6 +603,9 @@ function formatLimaDate(isoString: string | null): string {
             const nextHidden = !form.hidden;
             form.hidden = nextHidden;
             rejectToggle.setAttribute('aria-expanded', String(!nextHidden));
+            if (nextHidden && deferredRefresh && !hasUnsavedRejectionDraft()) {
+              scheduleRefreshAfterDecision(lastRemainingTotal);
+            }
           }
           return;
         }
@@ -572,6 +618,9 @@ function formatLimaDate(isoString: string | null): string {
           if (form instanceof HTMLFormElement) form.hidden = true;
           if (toggle instanceof HTMLButtonElement) {
             toggle.setAttribute('aria-expanded', 'false');
+          }
+          if (deferredRefresh && !hasUnsavedRejectionDraft()) {
+            scheduleRefreshAfterDecision(lastRemainingTotal);
           }
         }
       });
@@ -606,11 +655,13 @@ function formatLimaDate(isoString: string | null): string {
             remainingTotal = Number.isFinite(current) && current > 0 ? current - 1 : 0;
             countBadgeEl.textContent = String(remainingTotal);
           }
+          const willReload = scheduleRefreshAfterDecision(remainingTotal);
           showFeedback(
-            'Evento devuelto a borrador con observación registrada. Actualizando bandeja…',
+            willReload
+              ? 'Evento devuelto a borrador con observación registrada. Actualizando bandeja…'
+              : 'Evento devuelto a borrador con observación registrada. Recarga pospuesta para conservar tu borrador de devolución.',
             'success',
           );
-          scheduleRefreshAfterDecision(remainingTotal);
         } catch (err) {
           setCardBusy(card, false);
           showFeedback(
