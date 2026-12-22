@@ -32,6 +32,9 @@ const capabilities = getCmsEditorialCapabilities(actor);
 const allowedTransitions = getAllowedEditorialTransitions(actor, currentStatus, entityAreaScope);
 
 const canDirectPublish = capabilities.canPublishDirect && allowedTransitions.includes('published');
+const canSaveDraft =
+  currentStatus === 'draft' ||
+  (currentStatus === 'published' && allowedTransitions.includes('draft'));
 const canSubmitReview = allowedTransitions.includes('pending_review');
 const canRejectToDraft =
   capabilities.canApproveReviews &&
@@ -42,6 +45,7 @@ const canRestore =
   capabilities.canRestore &&
   currentStatus === 'archived' &&
   allowedTransitions.includes('draft');
+const isAwaitingReview = currentStatus === 'pending_review' && !capabilities.canApproveReviews;
 ---
 
 {mode === 'summary' ? (
@@ -51,9 +55,11 @@ const canRestore =
         Modo editorial habilitado
       </p>
       <p class="text-white font-semibold text-base">
-        {capabilities.canPublishDirect
+        {capabilities.canPublishDirect && capabilities.canApproveReviews
           ? 'Publicación directa en 1 paso y aprobación de revisiones'
-          : 'Flujo editorial en 2 pasos (Borrador → Revisión de Dirección)'}
+          : capabilities.canPublishDirect
+            ? 'Publicación directa en 1 paso en tu área (revisión opcional)'
+            : 'Flujo editorial en 2 pasos (Borrador → Revisión de Dirección)'}
       </p>
       <p class="text-sm text-zinc-400">
         Alcance:{' '}
@@ -64,13 +70,22 @@ const canRestore =
     </div>
 
     <div class="flex flex-wrap items-center gap-2.5">
-      {capabilities.canPublishDirect ? (
+      {capabilities.canPublishDirect && capabilities.canApproveReviews ? (
         <>
           <span class="bg-unicode/15 text-unicode border border-unicode/30 text-xs font-semibold px-3.5 py-1.5 rounded-full">
             Publicar directamente
           </span>
           <span class="bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-medium px-3.5 py-1.5 rounded-full">
             Aprobar en 1 clic
+          </span>
+        </>
+      ) : capabilities.canPublishDirect ? (
+        <>
+          <span class="bg-unicode/15 text-unicode border border-unicode/30 text-xs font-semibold px-3.5 py-1.5 rounded-full">
+            Publicar directamente
+          </span>
+          <span class="bg-amber-500/15 text-amber-300 border border-amber-500/30 text-xs font-semibold px-3.5 py-1.5 rounded-full">
+            Enviar a revisión (opcional)
           </span>
         </>
       ) : (
@@ -93,7 +108,11 @@ const canRestore =
     data-entity-type={entityType}
     data-current-status={currentStatus}
   >
-    {capabilities.canPublishDirect ? (
+    {isAwaitingReview ? (
+      <span class="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3.5 py-2 rounded-full">
+        En espera de revisión de tu Director o DCC
+      </span>
+    ) : (
       <>
         {canDirectPublish && (
           <button
@@ -106,14 +125,31 @@ const canRestore =
           </button>
         )}
 
-        <button
-          type="button"
-          data-cms-action="save-draft"
-          data-target-status="draft"
-          class="border border-zinc-700 text-zinc-200 font-semibold text-sm px-5 py-2.5 rounded-full hover:border-unicode hover:text-white transition-all cursor-pointer disabled:opacity-50"
-        >
-          Guardar borrador
-        </button>
+        {canSaveDraft && (
+          <button
+            type="button"
+            data-cms-action="save-draft"
+            data-target-status="draft"
+            class="border border-zinc-700 text-zinc-200 font-semibold text-sm px-5 py-2.5 rounded-full hover:border-unicode hover:text-white transition-all cursor-pointer disabled:opacity-50"
+          >
+            Guardar borrador
+          </button>
+        )}
+
+        {canSubmitReview && (
+          <button
+            type="button"
+            data-cms-action="submit-review"
+            data-target-status="pending_review"
+            class={
+              capabilities.canPublishDirect
+                ? 'border border-amber-500/40 text-amber-300 font-semibold text-sm px-5 py-2.5 rounded-full hover:bg-amber-500/10 transition-all cursor-pointer disabled:opacity-50'
+                : 'bg-unicode text-black font-bold text-sm px-5 py-2.5 rounded-full hover:bg-unicode-light transition-all shadow-unicode cursor-pointer disabled:opacity-50'
+            }
+          >
+            Enviar a revisión
+          </button>
+        )}
 
         {canRejectToDraft && (
           <button
@@ -146,36 +182,6 @@ const canRestore =
           >
             Restaurar a borrador
           </button>
-        )}
-      </>
-    ) : (
-      <>
-        {currentStatus === 'draft' && (
-          <button
-            type="button"
-            data-cms-action="save-draft"
-            data-target-status="draft"
-            class="border border-zinc-700 text-zinc-200 font-semibold text-sm px-5 py-2.5 rounded-full hover:border-unicode hover:text-white transition-all cursor-pointer disabled:opacity-50"
-          >
-            Guardar borrador
-          </button>
-        )}
-
-        {canSubmitReview && (
-          <button
-            type="button"
-            data-cms-action="submit-review"
-            data-target-status="pending_review"
-            class="bg-unicode text-black font-bold text-sm px-5 py-2.5 rounded-full hover:bg-unicode-light transition-all shadow-unicode cursor-pointer disabled:opacity-50"
-          >
-            Enviar a revisión
-          </button>
-        )}
-
-        {currentStatus === 'pending_review' && (
-          <span class="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3.5 py-2 rounded-full">
-            En espera de revisión de tu Director o DCC
-          </span>
         )}
       </>
     )}

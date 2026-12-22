@@ -353,9 +353,17 @@ test('editorial state machine matrix covers capabilities and allowed transitions
   assert.equal(dirCaps.isGlobalScope, false);
 
   const delCaps = workflow.getCmsEditorialCapabilities(ACTORS.delegateId);
-  assert.equal(delCaps.canPublishDirect, false);
+  assert.equal(delCaps.canPublishDirect, true);
   assert.equal(delCaps.canApproveReviews, false);
-  assert.deepEqual(delCaps.allowedInitialStatuses, ['draft', 'pending_review']);
+  assert.equal(delCaps.canArchive, true);
+  assert.equal(delCaps.canRestore, true);
+  assert.equal(delCaps.canHardDelete, false);
+  assert.deepEqual(delCaps.allowedInitialStatuses, [
+    'draft',
+    'pending_review',
+    'published',
+    'archived',
+  ]);
 
   const inactiveCaps = workflow.getCmsEditorialCapabilities(ACTORS.inactiveDirector);
   assert.equal(inactiveCaps.canPublishDirect, false);
@@ -364,15 +372,35 @@ test('editorial state machine matrix covers capabilities and allowed transitions
   // Transiciones permitidas por estado y ámbito
   assert.deepEqual(
     workflow.getAllowedEditorialTransitions(ACTORS.delegateId, 'draft', 'ID'),
-    ['pending_review'],
+    ['pending_review', 'published', 'archived'],
   );
   assert.deepEqual(
     workflow.getAllowedEditorialTransitions(ACTORS.delegateId, 'pending_review', 'ID'),
     [],
   );
   assert.deepEqual(
+    workflow.getAllowedEditorialTransitions(ACTORS.delegateId, 'published', 'ID'),
+    ['draft', 'archived'],
+  );
+  assert.deepEqual(
+    workflow.getAllowedEditorialTransitions(ACTORS.delegateId, 'archived', 'ID'),
+    ['draft', 'published'],
+  );
+  assert.deepEqual(
     workflow.getAllowedEditorialTransitions(ACTORS.delegateId, 'draft', 'ACD'),
     [],
+  );
+  assert.deepEqual(
+    workflow.getAllowedEditorialTransitions(ACTORS.delegateId, 'published', 'ACD'),
+    [],
+  );
+  assert.throws(
+    () => workflow.resolveEditorialTransition(ACTORS.delegateId, 'published', 'pending_review'),
+    (err) => err instanceof CmsError && err.status === 400 && err.code === 'invalid_transition',
+  );
+  assert.throws(
+    () => workflow.resolveEditorialTransition(ACTORS.delegateId, 'archived', 'pending_review'),
+    (err) => err instanceof CmsError && err.status === 400 && err.code === 'invalid_transition',
   );
 
   assert.deepEqual(
@@ -967,4 +995,190 @@ test('submitted_at preserves creation time for directly-created pending_review e
   assert.equal(fromDraftItem.submitted_at, submitLog.created_at);
   assert.notEqual(fromDraftItem.submitted_at, fromDraftItem.created_at);
   assert.notEqual(fromDraftItem.submitted_at, fromDraftItem.updated_at);
+});
+
+test('delegate can publish, archive and restore directly within own area with audit trail, optionally submit to pending_review, and receives 403 cross-area or on review decision', async (t) => {
+  const { eventsRepository, auditRepository } = await createPgliteEditorialHarness(t);
+
+  // 1. Publicación directa por delegado ID con auditoría completa
+  const directPub = await eventsService.createCmsEvent(
+    ACTORS.delegateId,
+    validEventPayload({
+      title: 'Publicación Directa Delegado ID',
+      slug: 'publicacion-directa-delegado-id',
+      status: 'published',
+    }),
+    eventsRepository,
+  );
+  assert.equal(directPub.status, 'published');
+  assert.equal(directPub.created_by, ACTORS.delegateId.userId);
+  assert.equal(directPub.reviewed_by, ACTORS.delegateId.userId);
+  assert.ok(directPub.published_at);
+
+  await eventsService.updateCmsEvent(
+    ACTORS.delegateId,
+    directPub.id,
+    { summary: 'Resumen actualizado en publicado' },
+    eventsRepository,
+  );
+  const archived = await eventsService.transitionCmsEventStatus(
+    ACTORS.delegateId,
+    directPub.id,
+    'archived',
+    undefined,
+    eventsRepository,
+  );
+  assert.equal(archived.status, 'archived');
+
+  const republished = await eventsService.transitionCmsEventStatus(
+    ACTORS.delegateId,
+    directPub.id,
+    'published',
+    undefined,
+    eventsRepository,
+  );
+  assert.equal(republished.status, 'published');
+
+  const directAudit = await auditService.listCmsAuditLogs(
+    ACTORS.directorId,
+    { entity_id: directPub.id },
+    auditRepository,
+  );
+  assert.deepEqual(
+    directAudit.data.map((entry) => [
+      entry.action,
+      entry.actor_email,
+      entry.from_status,
+      entry.to_status,
+    ]),
+    [
+      ['approve_publish', ACTORS.delegateId.email, 'archived', 'published'],
+      ['archive', ACTORS.delegateId.email, 'published', 'archived'],
+      ['update', ACTORS.delegateId.email, 'published', 'published'],
+      ['create', ACTORS.delegateId.email, null, 'published'],
+    ],
+  );
+
+  // 2. Publicar un borrador propio en 1 paso
+  const draftToPub = await eventsService.createCmsEvent(
+    ACTORS.delegateId,
+    validEventPayload({
+      title: 'Borrador Publicado por Delegado',
+      slug: 'borrador-publicado-por-delegado',
+      status: 'draft',
+    }),
+    eventsRepository,
+  );
+  const pubFromDraft = await eventsService.transitionCmsEventStatus(
+    ACTORS.delegateId,
+    draftToPub.id,
+    'published',
+    undefined,
+    eventsRepository,
+  );
+  assert.equal(pubFromDraft.status, 'published');
+  assert.equal(pubFromDraft.reviewed_by, ACTORS.delegateId.userId);
+
+  // 3. Envío opcional a pending_review; delegado NO puede decidir/aprobar en bandeja (403)
+  const optionalDraft = await eventsService.createCmsEvent(
+    ACTORS.delegateId,
+    validEventPayload({
+      title: 'Envío Opcional a Revisión',
+      slug: 'envio-opcional-a-revision',
+      status: 'draft',
+    }),
+    eventsRepository,
+  );
+  const submitted = await eventsService.transitionCmsEventStatus(
+    ACTORS.delegateId,
+    optionalDraft.id,
+    'pending_review',
+    'Quiero validación previa de Dirección',
+    eventsRepository,
+  );
+  assert.equal(submitted.status, 'pending_review');
+
+  await assert.rejects(
+    () =>
+      eventsService.transitionCmsEventStatus(
+        ACTORS.delegateId,
+        optionalDraft.id,
+        'published',
+        undefined,
+        eventsRepository,
+      ),
+    (err) => err instanceof CmsError && err.status === 403 && err.code === 'forbidden',
+  );
+  await assert.rejects(
+    () =>
+      reviewQueueService.decideReviewItem(
+        ACTORS.delegateId,
+        'cms_events',
+        optionalDraft.id,
+        'approve',
+        undefined,
+        { eventsRepository },
+      ),
+    (err) => err instanceof CmsError && err.status === 403 && err.code === 'forbidden',
+  );
+  const delegateDecisionRes = await reviewDecisionRoute.POST({
+    params: { id: optionalDraft.id },
+    request: new Request(
+      `http://localhost:4321/api/cms/review-queue/${optionalDraft.id}/decision`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision: 'approve', entity_type: 'cms_events' }),
+      },
+    ),
+    locals: { cmsActor: ACTORS.delegateId },
+  });
+  assert.equal(delegateDecisionRes.status, 403);
+
+  // 4. Delegado sigue bloqueado (403) en otra área (ACD)
+  const acdEvent = await eventsService.createCmsEvent(
+    ACTORS.dcc,
+    validEventPayload({
+      title: 'Evento Exclusivo ACD',
+      slug: 'evento-exclusivo-acd',
+      area_scope: 'ACD',
+      status: 'draft',
+    }),
+    eventsRepository,
+  );
+  await assert.rejects(
+    () =>
+      eventsService.createCmsEvent(
+        ACTORS.delegateId,
+        validEventPayload({
+          title: 'Intento ACD',
+          slug: 'intento-acd-delegado',
+          area_scope: 'ACD',
+          status: 'published',
+        }),
+        eventsRepository,
+      ),
+    (err) => err instanceof CmsError && err.status === 403 && err.code === 'forbidden',
+  );
+  await assert.rejects(
+    () =>
+      eventsService.updateCmsEvent(
+        ACTORS.delegateId,
+        acdEvent.id,
+        { title: 'Edición ACD no autorizada' },
+        eventsRepository,
+      ),
+    (err) => err instanceof CmsError && err.status === 403 && err.code === 'forbidden',
+  );
+  await assert.rejects(
+    () =>
+      eventsService.transitionCmsEventStatus(
+        ACTORS.delegateId,
+        acdEvent.id,
+        'published',
+        undefined,
+        eventsRepository,
+      ),
+    (err) => err instanceof CmsError && err.status === 403 && err.code === 'forbidden',
+  );
 });

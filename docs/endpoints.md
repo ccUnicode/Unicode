@@ -311,7 +311,7 @@ Ejecuta una transición del ciclo de vida editorial (`draft`, `pending_review`, 
 
 ### 5.7 `GET /api/cms/review-queue`
 
-Lista los registros en estado `'pending_review'` para la bandeja de revisión editorial, filtrando automáticamente por el `area_scope` del actor autenticado cuando su rol es `director` o `delegate`, e incluye sus capacidades editoriales calculadas.
+Lista los registros enviados opcionalmente a `'pending_review'` para la bandeja de revisión editorial, filtrando automáticamente por el `area_scope` del actor autenticado cuando su rol es `director` o `delegate`, e incluye sus capacidades editoriales calculadas.
 
 * **Cabeceras Requeridas:** `Authorization: Bearer <jwt>` (o cookie de sesión CMS)
 * **Parámetros de Consulta (Query Params):**
@@ -380,7 +380,7 @@ Lista los registros en estado `'pending_review'` para la bandeja de revisión ed
 
 ### 5.8 `POST /api/cms/review-queue/:id/decision`
 
-Permite a Directores de Área, DCC o Admin aprobar en un clic (`decision = "approve"`, pasando a `'published'`) o devolver a borrador (`decision = "reject"`, pasando a `'draft'`) un registro que se encuentre en `'pending_review'`.
+Permite a Directores de Área, DCC o Admin aprobar en un clic (`decision = "approve"`, pasando a `'published'`) o devolver a borrador (`decision = "reject"`, pasando a `'draft'`) un registro que se encuentre en `'pending_review'`. Aunque un `delegate` puede publicar directamente dentro de su `area_scope`, la resolución de envíos en bandeja de revisión permanece reservada a `director`, `dcc` y `admin`.
 
 * **Cabeceras Requeridas:** `Authorization: Bearer <jwt>`, `Content-Type: application/json`
 * **Cuerpo de la Petición (JSON):**

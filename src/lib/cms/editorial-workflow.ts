@@ -32,7 +32,12 @@ const GLOBAL_INITIAL_STATUSES: readonly CmsContentStatus[] = [
   'archived',
 ];
 
-const DELEGATE_INITIAL_STATUSES: readonly CmsContentStatus[] = ['draft', 'pending_review'];
+const DELEGATE_ALLOWED_TRANSITIONS: Record<CmsContentStatus, readonly CmsContentStatus[]> = {
+  draft: ['pending_review', 'published', 'archived'],
+  pending_review: [],
+  published: ['draft', 'archived'],
+  archived: ['draft', 'published'],
+};
 
 export function assertCmsActorActive(actor: CmsActor): void {
   if (!actor.is_active) {
@@ -112,13 +117,13 @@ export function getCmsEditorialCapabilities(actor: CmsActor): CmsEditorialCapabi
     role: actor.role,
     areaScope: actor.area_scope,
     isGlobalScope: false,
-    canPublishDirect: false,
+    canPublishDirect: true,
     canApproveReviews: false,
-    canArchive: false,
-    canRestore: false,
+    canArchive: true,
+    canRestore: true,
     canHardDelete: false,
     canSubmitForReview: true,
-    allowedInitialStatuses: DELEGATE_INITIAL_STATUSES,
+    allowedInitialStatuses: GLOBAL_INITIAL_STATUSES,
   };
 }
 
@@ -132,7 +137,7 @@ export function getAllowedEditorialTransitions(
   }
 
   if (actor.role === 'delegate') {
-    return currentStatus === 'draft' ? ['pending_review'] : [];
+    return DELEGATE_ALLOWED_TRANSITIONS[currentStatus];
   }
 
   return ALLOWED_STATUS_TRANSITIONS[currentStatus];
@@ -235,35 +240,19 @@ export function resolveEditorialTransition(
     );
   }
 
-  if (actor.role === 'delegate') {
-    if (fromStatus === 'published' || fromStatus === 'archived') {
-      throw new CmsError(
-        'forbidden',
-        'Un delegado no puede modificar ni cambiar el estado de un registro publicado o archivado.',
-        403,
-      );
-    }
-    if (toStatus === 'published' || toStatus === 'archived') {
-      throw new CmsError(
-        'forbidden',
-        'Un delegado no tiene permisos para publicar o archivar registros; envíalo a revisión (pending_review).',
-        403,
-      );
-    }
-    if (fromStatus !== 'draft' || toStatus !== 'pending_review') {
-      throw new CmsError(
-        'forbidden',
-        'Un delegado solo puede enviar borradores a revisión (draft -> pending_review).',
-        403,
-      );
-    }
-  }
-
   if (!ALLOWED_STATUS_TRANSITIONS[fromStatus].includes(toStatus)) {
     throw new CmsError(
       'invalid_transition',
       `Transición editorial no permitida de '${fromStatus}' a '${toStatus}'.`,
       400,
+    );
+  }
+
+  if (actor.role === 'delegate' && fromStatus === 'pending_review') {
+    throw new CmsError(
+      'forbidden',
+      'Solo Directores de Área, DCC o Admin pueden aprobar, devolver o archivar registros en revisión (pending_review).',
+      403,
     );
   }
 
