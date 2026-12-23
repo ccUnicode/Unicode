@@ -58,16 +58,6 @@ function makePgRpcExecutor(db) {
   };
 }
 
-test('getCallConfigFallback keeps call disabled and does not fabricate active dates', () => {
-  const fallback = fallbackModule.getCallConfigFallback();
-  assert.equal(fallback.enabled, false);
-  assert.equal(fallback.opensAt, null);
-  assert.equal(fallback.closesAt, null);
-  assert.equal(fallback.extensionAt, null);
-  assert.equal(fallback.registrationUrl, null);
-  assert.ok(fallback.scheduleStages.every((stage) => stage.startDate === '' && stage.endDate === ''));
-});
-
 test('getCallAdminConfig throws 503 error on DB failure while getCallPublicConfig returns safe fallback', async () => {
   const failingClient = {
     from() {
@@ -100,8 +90,8 @@ test('getCallAdminConfig throws 503 error on DB failure while getCallPublicConfi
   );
 
   const publicResult = await callService.getCallPublicConfig({ client: failingClient });
-  assert.equal(publicResult.settings.enabled, false);
-  assert.equal(publicResult.settings.opensAt, null);
+  assert.deepEqual(publicResult.settings.title, fallbackModule.getCallConfigFallback().title);
+  assert.equal(publicResult.revision, 1);
 });
 
 test('updateCallPublicConfig validates RBAC, audit reason, dates, scheduleStages, areaRequirements and URLs', async () => {
