@@ -100,7 +100,7 @@ test('updateCallPublicConfig validates RBAC, audit reason, dates, scheduleStages
     email: 'delegado@ccunicode.org',
     role: 'editor',
     areaScope: 'GTH',
-    canPublish: false,
+    canPublish: true,
   };
 
   await assert.rejects(

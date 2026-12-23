@@ -453,7 +453,8 @@ export async function updateCallPublicConfig(
   // 1. Validación de permisos RBAC
   const isAuthorized =
     actor.role === 'admin' ||
-    (actor.canPublish && (actor.areaScope === 'ALL' || actor.areaScope === 'GTH'));
+    // Por rol y no por canPublish: un delegado publica eventos de su área, pero no abre la convocatoria.
+    (actor.role === 'approver' && (actor.areaScope === 'ALL' || actor.areaScope === 'GTH'));
 
   if (!isAuthorized) {
     throw new CmsCallServiceError(
