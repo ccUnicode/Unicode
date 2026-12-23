@@ -136,26 +136,26 @@ Para balancear la inmediatez en la publicación de contenido con el rendimiento 
 
 ### 6.3. Ciclo de Vida Editorial Dual (Flujo de 1 Paso y 2 Pasos)
 
-Todos los registros de `cms_events` utilizan el enumerado `cms_content_status` (`draft`, `pending_review`, `published`, `archived`), combinando publicación directa en **1 paso** (Admin, DCC, Directores) y aprobación en **2 pasos** (Delegados de Área):
+Todos los registros de `cms_events` utilizan el enumerado `cms_content_status` (`draft`, `pending_review`, `published`, `archived`), combinando publicación directa en **1 paso** (Admin, DCC, Directores y Delegados en su área) con una revisión en **2 pasos** opcional para los Delegados:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Draft : Creador (Delegado / Director / DCC / Admin)
-    Draft --> Pending_Review : Delegado envía a revisión (2 pasos)
-    Draft --> Published : Director / DCC / Admin publica directo (1 paso)
-    Draft --> Archived : Director / DCC / Admin archiva borrador
+    Draft --> Pending_Review : Delegado envía a revisión (opcional)
+    Draft --> Published : Delegado / Director / DCC / Admin publica directo (1 paso)
+    Draft --> Archived : Delegado / Director / DCC / Admin archiva borrador
     Pending_Review --> Draft : Director / DCC / Admin devuelve con observaciones
     Pending_Review --> Published : Director / DCC / Admin aprueba
     Pending_Review --> Archived : Director / DCC / Admin archiva
-    Published --> Archived : Director / DCC / Admin retira evento
-    Published --> Draft : Director / DCC / Admin despublica para editar
-    Archived --> Published : Director / DCC / Admin republica
-    Archived --> Draft : Director / DCC / Admin restaura a borrador
+    Published --> Archived : Delegado / Director / DCC / Admin retira evento
+    Published --> Draft : Delegado / Director / DCC / Admin despublica para editar
+    Archived --> Published : Delegado / Director / DCC / Admin republica
+    Archived --> Draft : Delegado / Director / DCC / Admin restaura a borrador
 ```
 
 * **Borrador (`draft`):** Contenido en preparación. Solo visible por el equipo autorizado del mismo `area_scope` y roles globales (`admin`, `dcc`).
-* **En Revisión (`pending_review`):** Contenido enviado por un **Delegado de Área** esperando validación de su Director de Área, DCC o Admin.
-* **Publicado (`published`):** Aprobado oficialmente y visible al público en `ccunicode.org`. Un **Delegado** nunca puede transicionar directamente hacia `published` ni editar un registro ya publicado.
+* **En Revisión (`pending_review`):** Contenido que un **Delegado de Área** decidió enviar a revisión, esperando validación de su Director de Área, DCC o Admin.
+* **Publicado (`published`):** Aprobado oficialmente y visible al público en `ccunicode.org`. Un **Delegado** puede publicar y editar registros publicados únicamente dentro de su `area_scope`.
 * **Archivado (`archived`):** Evento concluido o retirado de la cartelera principal, conservado en base de datos para historial y métricas sin borrado destructivo.
 
 ### 6.4. Modelo de Permisos Desacoplado (RBAC & `area_scope`)
@@ -166,11 +166,11 @@ Para resolver el requerimiento organizativo sin bloquear la arquitectura ante la
   * `admin` (`area_scope: 'ALL'`, `canPublish: true`): Control total del sistema, gestión de permisos y publicación/eliminación en todas las áreas.
   * `dcc` (`area_scope: 'ALL'`, `canPublish: true`): Crea, edita, aprueba y publica directamente (1 paso) eventos y novedades de todas las áreas, y administra contenido público de `/call`.
   * `director` (`area_scope: '<AREA>'`, `canPublish: true`): Crea, edita, publica directamente (1 paso), aprueba envíos (`pending_review -> published`) y archiva únicamente dentro de su `area_scope`.
-  * `delegate` (`area_scope: '<AREA>'`, `canPublish: false`): Flujo de 2 pasos únicamente dentro de su `area_scope`; crea/edita en `draft` y envía a `pending_review`. No puede publicar ni archivar.
+  * `delegate` (`area_scope: '<AREA>'`, `canPublish: true`): Crea, edita, publica directamente, archiva y restaura únicamente dentro de su `area_scope`; enviar a `pending_review` es opcional. No aprueba ni devuelve envíos en revisión.
 * **Mapeo a Roles Lógicos de Aplicación (`CmsRole`):**
   * `admin` -> `'admin'` (`canPublish: true`)
   * `dcc` / `director` -> `'approver'` (`canPublish: true`)
-  * `delegate` -> `'editor'` (`canPublish: false`)
+  * `delegate` -> `'editor'` (`canPublish: true`)
 * **Alcance por Área (`area_scope`):**
   * Valores: `'ID' | 'RRPP' | 'GTH' | 'ACD' | 'DCC' | 'LGE' | 'FIN' | 'ALL'`.
 

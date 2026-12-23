@@ -13,7 +13,7 @@
 /**
  * Estados del ciclo de vida editorial (`public.cms_content_status`):
  * - draft: Borrador en edición, visible solo para el equipo autorizado del área y DCC/Admin.
- * - pending_review: Enviado por un Delegado para revisión y aprobación.
+ * - pending_review: Enviado opcionalmente por un Delegado para revisión y aprobación.
  * - published: Aprobado y visible en la web pública (ccunicode.org).
  * - archived: Retirado de la web pública pero conservado en el historial.
  */
@@ -46,7 +46,7 @@ export type CmsRole = 'admin' | 'approver' | 'editor';
 
 /**
  * Matriz explícita de transiciones permitidas según rol de base de datos:
- * - delegate (2 pasos): solo puede mover entre `draft` y `pending_review`.
+ * - delegate: publica, archiva y restaura en su área; `pending_review` es opcional y no lo resuelve.
  * - director / dcc / admin (1 paso): pueden publicar directamente y archivar.
  */
 export const CMS_ALLOWED_TRANSITIONS_BY_ROLE: Record<
@@ -54,10 +54,10 @@ export const CMS_ALLOWED_TRANSITIONS_BY_ROLE: Record<
   Record<CmsEditorialStatus, readonly CmsEditorialStatus[]>
 > = {
   delegate: {
-    draft: ['pending_review'],
-    pending_review: ['draft'],
-    published: [],
-    archived: [],
+    draft: ['pending_review', 'published', 'archived'],
+    pending_review: [],
+    published: ['draft', 'archived'],
+    archived: ['draft', 'published'],
   },
   director: CMS_ALLOWED_STATUS_TRANSITIONS,
   dcc: CMS_ALLOWED_STATUS_TRANSITIONS,
