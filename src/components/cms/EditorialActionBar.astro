@@ -5,10 +5,7 @@ import type {
   CmsContentStatus,
   CmsReviewableEntityType,
 } from '../../types/cms';
-import {
-  getAllowedEditorialTransitions,
-  getCmsEditorialCapabilities,
-} from '../../lib/cms/editorial-workflow';
+import { getEditorialActionBarState } from '../../lib/cms/editorial-workflow';
 
 interface Props {
   actor: CmsActor;
@@ -28,24 +25,16 @@ const {
   mode = 'editor',
 } = Astro.props as Props;
 
-const capabilities = getCmsEditorialCapabilities(actor);
-const allowedTransitions = getAllowedEditorialTransitions(actor, currentStatus, entityAreaScope);
-
-const canDirectPublish = capabilities.canPublishDirect && allowedTransitions.includes('published');
-const canSaveDraft =
-  currentStatus === 'draft' ||
-  (currentStatus === 'published' && allowedTransitions.includes('draft'));
-const canSubmitReview = allowedTransitions.includes('pending_review');
-const canRejectToDraft =
-  capabilities.canApproveReviews &&
-  currentStatus === 'pending_review' &&
-  allowedTransitions.includes('draft');
-const canArchive = capabilities.canArchive && allowedTransitions.includes('archived');
-const canRestore =
-  capabilities.canRestore &&
-  currentStatus === 'archived' &&
-  allowedTransitions.includes('draft');
-const isAwaitingReview = currentStatus === 'pending_review' && !capabilities.canApproveReviews;
+const {
+  capabilities,
+  canDirectPublish,
+  canSaveDraft,
+  canSubmitReview,
+  canRejectToDraft,
+  canArchive,
+  canRestore,
+  isAwaitingReview,
+} = getEditorialActionBarState(actor, currentStatus, entityAreaScope);
 ---
 
 {mode === 'summary' ? (

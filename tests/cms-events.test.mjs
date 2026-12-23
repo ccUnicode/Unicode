@@ -1265,7 +1265,7 @@ test('resolveCmsActor reuses middleware locals.user even when request has stale 
 
   // 4. Helpers compartidos con CMS-10 (#187)
   assert.deepEqual(auth.mapDbRoleToAppRole('director'), { role: 'approver', canPublish: true });
-  assert.deepEqual(auth.mapDbRoleToAppRole('delegate'), { role: 'editor', canPublish: false });
+  assert.deepEqual(auth.mapDbRoleToAppRole('delegate'), { role: 'editor', canPublish: true });
   assert.equal(auth.CMS_AUTH_COOKIES.ACCESS_TOKEN, 'sb-access-token');
 
   const okRes = clientHelpers.cmsResponse({ ok: true }, 200);
@@ -1322,7 +1322,7 @@ test('renewed session from CMS-10 middleware keeps Events POST and GET working e
         role: 'editor',
         dbRole: 'delegate',
         areaScope: 'ID',
-        canPublish: false,
+        canPublish: true,
         isActive: true,
         createdAt: '',
         updatedAt: '',

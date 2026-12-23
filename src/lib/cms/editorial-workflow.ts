@@ -143,6 +143,54 @@ export function getAllowedEditorialTransitions(
   return ALLOWED_STATUS_TRANSITIONS[currentStatus];
 }
 
+export interface CmsEditorialActionBarState {
+  capabilities: CmsEditorialCapabilities;
+  allowedTransitions: readonly CmsContentStatus[];
+  canDirectPublish: boolean;
+  canSaveDraft: boolean;
+  canSubmitReview: boolean;
+  canRejectToDraft: boolean;
+  canArchive: boolean;
+  canRestore: boolean;
+  isAwaitingReview: boolean;
+}
+
+export function getEditorialActionBarState(
+  actor: CmsActor,
+  currentStatus: CmsContentStatus,
+  entityAreaScope: CmsAreaScope,
+): CmsEditorialActionBarState {
+  const capabilities = getCmsEditorialCapabilities(actor);
+  const hasAreaAccess = canActorAccessArea(actor, entityAreaScope);
+  const allowedTransitions = getAllowedEditorialTransitions(
+    actor,
+    currentStatus,
+    entityAreaScope,
+  );
+
+  return {
+    capabilities,
+    allowedTransitions,
+    canDirectPublish: capabilities.canPublishDirect && allowedTransitions.includes('published'),
+    canSaveDraft:
+      hasAreaAccess &&
+      (currentStatus === 'draft' ||
+        (currentStatus === 'published' && allowedTransitions.includes('draft'))),
+    canSubmitReview: allowedTransitions.includes('pending_review'),
+    canRejectToDraft:
+      capabilities.canApproveReviews &&
+      currentStatus === 'pending_review' &&
+      allowedTransitions.includes('draft'),
+    canArchive: capabilities.canArchive && allowedTransitions.includes('archived'),
+    canRestore:
+      capabilities.canRestore &&
+      currentStatus === 'archived' &&
+      allowedTransitions.includes('draft'),
+    isAwaitingReview:
+      hasAreaAccess && currentStatus === 'pending_review' && !capabilities.canApproveReviews,
+  };
+}
+
 export function validateReviewComment(
   value: unknown,
   options: { required?: boolean; minLength?: number } = {},

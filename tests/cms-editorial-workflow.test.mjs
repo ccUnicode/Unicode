@@ -1182,3 +1182,72 @@ test('delegate can publish, archive and restore directly within own area with au
     (err) => err instanceof CmsError && err.status === 403 && err.code === 'forbidden',
   );
 });
+
+test('EditorialActionBar state exposes publish, archive, restore and optional review actions for delegate in own area, blocks review approval and hides cross-area actions', () => {
+  // 1. Crear / editar borrador en área propia (ID)
+  const draftState = workflow.getEditorialActionBarState(ACTORS.delegateId, 'draft', 'ID');
+  assert.equal(draftState.canDirectPublish, true);
+  assert.equal(draftState.canSaveDraft, true);
+  assert.equal(draftState.canSubmitReview, true);
+  assert.equal(draftState.canArchive, true);
+  assert.equal(draftState.canRejectToDraft, false);
+  assert.equal(draftState.canRestore, false);
+  assert.equal(draftState.isAwaitingReview, false);
+
+  // 2. Editar evento publicado en área propia (ID)
+  const publishedState = workflow.getEditorialActionBarState(ACTORS.delegateId, 'published', 'ID');
+  assert.equal(publishedState.canDirectPublish, false);
+  assert.equal(publishedState.canSaveDraft, true);
+  assert.equal(publishedState.canSubmitReview, false);
+  assert.equal(publishedState.canArchive, true);
+  assert.equal(publishedState.canRejectToDraft, false);
+  assert.equal(publishedState.canRestore, false);
+  assert.equal(publishedState.isAwaitingReview, false);
+
+  // 3. Editar evento archivado en área propia (ID): republicar o restaurar a borrador
+  const archivedState = workflow.getEditorialActionBarState(ACTORS.delegateId, 'archived', 'ID');
+  assert.equal(archivedState.canDirectPublish, true);
+  assert.equal(archivedState.canSaveDraft, false);
+  assert.equal(archivedState.canSubmitReview, false);
+  assert.equal(archivedState.canArchive, false);
+  assert.equal(archivedState.canRejectToDraft, false);
+  assert.equal(archivedState.canRestore, true);
+  assert.equal(archivedState.isAwaitingReview, false);
+
+  // 4. Ver evento en pending_review en área propia (ID): solo estado en espera (no aprueba/rechaza)
+  const pendingState = workflow.getEditorialActionBarState(
+    ACTORS.delegateId,
+    'pending_review',
+    'ID',
+  );
+  assert.equal(pendingState.isAwaitingReview, true);
+  assert.equal(pendingState.canDirectPublish, false);
+  assert.equal(pendingState.canSaveDraft, false);
+  assert.equal(pendingState.canSubmitReview, false);
+  assert.equal(pendingState.canRejectToDraft, false);
+  assert.equal(pendingState.canArchive, false);
+  assert.equal(pendingState.canRestore, false);
+
+  // 5. Otra área (ACD): ninguna acción visible
+  for (const status of ['draft', 'published', 'archived', 'pending_review']) {
+    const crossAreaState = workflow.getEditorialActionBarState(ACTORS.delegateId, status, 'ACD');
+    assert.equal(crossAreaState.canDirectPublish, false);
+    assert.equal(crossAreaState.canSaveDraft, false);
+    assert.equal(crossAreaState.canSubmitReview, false);
+    assert.equal(crossAreaState.canRejectToDraft, false);
+    assert.equal(crossAreaState.canArchive, false);
+    assert.equal(crossAreaState.canRestore, false);
+    assert.equal(crossAreaState.isAwaitingReview, false);
+  }
+
+  // 6. Contraste con Director en pending_review (ID): sí puede aprobar, devolver o archivar
+  const directorPendingState = workflow.getEditorialActionBarState(
+    ACTORS.directorId,
+    'pending_review',
+    'ID',
+  );
+  assert.equal(directorPendingState.canDirectPublish, true);
+  assert.equal(directorPendingState.canRejectToDraft, true);
+  assert.equal(directorPendingState.canArchive, true);
+  assert.equal(directorPendingState.isAwaitingReview, false);
+});

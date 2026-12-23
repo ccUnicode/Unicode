@@ -70,7 +70,7 @@ export function mapDbRoleToAppRole(dbRole: CmsDbRole): { role: CmsRole; canPubli
     case 'director':
       return { role: 'approver', canPublish: true };
     case 'delegate':
-      return { role: 'editor', canPublish: false };
+      return { role: 'editor', canPublish: true };
     default:
       return { role: 'editor', canPublish: false };
   }
