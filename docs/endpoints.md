@@ -258,7 +258,7 @@ Retorna el listado paginado de eventos del CMS (`public.cms_events`) filtrando a
 ### 6.2. `POST /api/cms/events`
 Crea un nuevo evento y registra la acción `'create'` en `cms_audit_logs`. Si `slug` no se envía, se autogenera en formato `kebab-case` desde `title`.
 
-*   **Autenticación**: Obligatoria (`admin`, `dcc`, `director` o `delegate` dentro de su `area_scope`). Un `delegate` solo puede crear en `draft` o `pending_review`.
+*   **Autenticación**: Obligatoria (`admin`, `dcc`, `director` o `delegate` dentro de su `area_scope`). Un `delegate` puede crear en `published`, `draft` o `pending_review`.
 *   **Cabeceras Requeridas**: `Content-Type: application/json`
 *   **Cuerpo de la Petición (JSON)**:
     ```json
@@ -300,18 +300,19 @@ Obtiene los metadatos completos de un evento específico por su identificador UU
 ### 6.4. `PATCH /api/cms/events/:id`
 Actualiza los campos editables de un evento existente y registra `'update'` en `cms_audit_logs`. No admite modificar `status` directamente (usar `PATCH /api/cms/events/:id/status`).
 
-*   **Autenticación**: Obligatoria (Requiere que el `area_scope` del usuario coincida con el del evento o que el rol sea `admin`/`dcc`). Un `delegate` recibe `403 Forbidden` si el evento ya está en `published` o `archived`.
+*   **Autenticación**: Obligatoria (Requiere que el `area_scope` del usuario coincida con el del evento o que el rol sea `admin`/`dcc`). Un `delegate` puede editar eventos de su área, incluidos los publicados.
 *   **Cuerpo de la Petición (JSON)**: Payload parcial con los campos de `UpdateCmsEventInput`.
 *   **Respuesta 200 OK**: `{ "data": { ...eventoActualizado } }`
 
 ---
 
 ### 6.5. `PATCH /api/cms/events/:id/status`
-Ejecuta una transición formal en el ciclo de vida editorial del evento respetando el flujo dual (1 paso para `admin`/`dcc`/`director`; 2 pasos para `delegate`).
+Ejecuta una transición formal en el ciclo de vida editorial del evento respetando el flujo editorial (publicación en 1 paso; revisión en 2 pasos opcional para `delegate`).
 
 *   **Autenticación**:
     *   Transición entre `draft` ↔ `pending_review`: `delegate`, `director`, `dcc` o `admin`.
-    *   Publicación directa (`draft` → `published`), aprobación (`pending_review` → `published`) o archivado (`archived`): Exclusivamente `director` (en su área), `dcc` o `admin`.
+    *   Publicación directa (`draft` → `published`), archivado y restauración: `delegate` o `director` (en su área), `dcc` o `admin`.
+    *   Aprobación o devolución de un envío (`pending_review` → `published` / `draft`): Exclusivamente `director` (en su área), `dcc` o `admin`.
 *   **Cuerpo de la Petición (JSON)**:
     ```json
     {
@@ -326,7 +327,7 @@ Ejecuta una transición formal en el ciclo de vida editorial del evento respetan
 *   **Respuestas**:
     *   **200 OK**: `{ "data": { ...eventoActualizado } }`
     *   **400 Bad Request**: Transición no permitida o estado igual al actual (`invalid_transition`).
-    *   **403 Forbidden**: El rol del usuario no tiene privilegios de publicación (`delegate` intentando publicar o archivar) o el evento pertenece a otra área.
+    *   **403 Forbidden**: El rol del usuario no tiene privilegios de publicación (`delegate` intentando aprobar o devolver un envío) o el evento pertenece a otra área.
 
 ---
 
