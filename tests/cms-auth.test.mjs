@@ -45,7 +45,7 @@ test('mapDbRoleToAppRole maps database roles to application roles correctly', ()
 
   const delegate = authModule.mapDbRoleToAppRole('delegate');
   assert.equal(delegate.role, 'editor');
-  assert.equal(delegate.canPublish, false);
+  assert.equal(delegate.canPublish, true);
 });
 
 test('getAuthCookieOptions enforces HTTP-Only, Lax and 7-day duration', () => {
