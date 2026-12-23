@@ -430,7 +430,7 @@ Archiva o elimina un evento del CMS.
 ---
 
 ### 6.7. `GET /api/cms/call-config`
-Obtiene los parámetros públicos de la vista `/call` desde `recruitment_config.settings`.
+Lectura administrativa de los parámetros de `/call` desde `recruitment_config.settings`. Si la base de datos falla responde `503`, sin datos de respaldo.
 
 *   **Autenticación**: Obligatoria (`admin` o `area_scope: 'GTH'`).
 *   **Respuesta 200 OK**:
@@ -475,7 +475,7 @@ Actualiza atómicamente los parámetros públicos de Convocatoria con control de
     }
     ```
 *   **Protocolo de Ejecución**:
-    1. Verifica que la revisión actual en base de datos coincida con `expectedRevision`. Si no coincide, rechaza con `409 Conflict`.
+    1. `expectedRevision` es obligatorio (`422` si falta). Verifica que la revisión actual en base de datos coincida. Si no coincide, rechaza con `409 Conflict`.
     2. Aplica la mutación, incrementando atómicamente `revision = revision + 1`.
     3. Registra el evento en `recruitment_config_events` con el diferencial del cambio y la justificación.
 *   **Respuestas**:

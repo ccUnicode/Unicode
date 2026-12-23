@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import {
-  getCallPublicConfig,
+  getCallAdminConfig,
   updateCallPublicConfig,
   CmsCallServiceError,
 } from '../../../../lib/cms/call-service';
@@ -11,15 +11,41 @@ export const prerender = false;
 
 /**
  * GET /api/cms/call-config
- * Obtiene los parámetros públicos de la vista /call desde recruitment_config.settings.
+ * Lectura administrativa estricta: si la BD falla, devuelve error HTTP (503/500)
+ * para que el editor distinga una falla real de una configuración guardada.
  */
-export const GET: APIRoute = async () => {
+export const GET: APIRoute = async ({ locals }) => {
   try {
-    const data = await getCallPublicConfig();
+    const user = locals.user;
+    if (!user) {
+      return cmsError(
+        'UNAUTHORIZED',
+        'Se requiere inicio de sesión para consultar la configuración administrativa de convocatoria.',
+        401
+      );
+    }
+
+    const canReadAdmin =
+      user.role === 'admin' ||
+      user.areaScope === 'ALL' ||
+      user.areaScope === 'GTH';
+
+    if (!canReadAdmin) {
+      return cmsError(
+        'FORBIDDEN_AREA',
+        'No tienes permisos para acceder a la configuración administrativa de Convocatoria.',
+        403
+      );
+    }
+
+    const data = await getCallAdminConfig();
     return cmsResponse(data, 200);
   } catch (err: unknown) {
+    if (err instanceof CmsCallServiceError) {
+      return cmsError(err.code, err.message, err.status, err.details);
+    }
     const message = err instanceof Error ? err.message : 'Error al obtener la configuración de convocatoria.';
-    return cmsError('DATABASE_ERROR', message, 500);
+    return cmsError('DATABASE_ERROR', message, 503);
   }
 };
 
@@ -29,7 +55,6 @@ export const GET: APIRoute = async () => {
  */
 export const PUT: APIRoute = async ({ request, locals }) => {
   try {
-    // 1. Verificar sesión del middleware
     const user = locals.user;
     if (!user) {
       return cmsError(
@@ -39,13 +64,11 @@ export const PUT: APIRoute = async ({ request, locals }) => {
       );
     }
 
-    // 2. Validar Content-Type
     const contentType = request.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
       return cmsError('INVALID_CONTENT_TYPE', 'El cuerpo de la petición debe ser JSON.', 400);
     }
 
-    // 3. Parsear y validar body
     const body = await request.json().catch(() => null);
     if (!body || typeof body !== 'object') {
       return cmsError('INVALID_BODY', 'El cuerpo de la petición no es un objeto válido.', 400);
@@ -81,9 +104,7 @@ export const PUT: APIRoute = async ({ request, locals }) => {
       reason: reason.trim(),
     };
 
-    // 4. Invocar servicio
     const result = await updateCallPublicConfig(input, user);
-
     return cmsResponse(result, 200);
   } catch (err: unknown) {
     if (err instanceof CmsCallServiceError) {
