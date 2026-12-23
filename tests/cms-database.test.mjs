@@ -628,4 +628,135 @@ test('delegate can publish and update directly within own area_scope, remains bl
     idEventId,
   ]);
   assert.equal(idStillExists.rows[0].status, 'published');
+
+  // 9. Verificar que Proyectos, Directiva y Alianzas también auditaron automáticamente en la misma operación
+  const projectAudit = await db.query(
+    `SELECT action, from_status, to_status, actor_id, actor_email, metadata->>'source' AS source
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_projects' AND entity_id = $1 AND metadata->>'source' = 'direct_table_write'
+     ORDER BY created_at ASC, id ASC`,
+    [projectId.rows[0].id],
+  );
+  assert.deepEqual(
+    projectAudit.rows.map((r) => [r.action, r.from_status, r.to_status, r.actor_id, r.actor_email]),
+    [
+      ['create', null, 'published', USERS.delegateId.id, USERS.delegateId.email],
+      ['archive', 'published', 'archived', USERS.delegateId.id, USERS.delegateId.email],
+      ['approve_publish', 'archived', 'published', USERS.delegateId.id, USERS.delegateId.email],
+    ],
+  );
+
+  const boardAudit = await db.query(
+    `SELECT action, from_status, to_status, actor_id, actor_email
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_board_members' AND entity_id = $1
+     ORDER BY created_at ASC, id ASC`,
+    [leadMember.rows[0].id],
+  );
+  assert.deepEqual(
+    boardAudit.rows.map((r) => [r.action, r.from_status, r.to_status, r.actor_id, r.actor_email]),
+    [
+      ['create', null, 'published', USERS.delegateId.id, USERS.delegateId.email],
+      ['reject_to_draft', 'published', 'draft', USERS.delegateId.id, USERS.delegateId.email],
+      ['approve_publish', 'draft', 'published', USERS.delegateId.id, USERS.delegateId.email],
+    ],
+  );
+
+  const allianceAudit = await db.query(
+    `SELECT action, from_status, to_status, actor_id, actor_email, area_scope
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_alliances' AND entity_id = $1
+     ORDER BY created_at ASC, id ASC`,
+    [alliance.rows[0].id],
+  );
+  assert.deepEqual(
+    allianceAudit.rows.map((r) => [
+      r.action,
+      r.from_status,
+      r.to_status,
+      r.actor_id,
+      r.actor_email,
+      r.area_scope,
+    ]),
+    [
+      ['create', null, 'published', delegateRrpp.id, delegateRrpp.email, 'RRPP'],
+      ['archive', 'published', 'archived', delegateRrpp.id, delegateRrpp.email, 'RRPP'],
+      ['approve_publish', 'archived', 'published', delegateRrpp.id, delegateRrpp.email, 'RRPP'],
+    ],
+  );
+});
+
+test('RPC suppression avoids duplicate audit rows when service_role carries a sub claim and still blocks authenticated SET bypass', async (t) => {
+  const db = await createCmsDb(t);
+
+  const created = await db.query(
+    'SELECT public.cms_event_create($1::jsonb, $2::uuid, $3::text, $4::text) AS data',
+    [
+      JSON.stringify({
+        slug: 'evento-service-role-sub',
+        title: 'Evento Service Role Sub',
+        description: 'Descripción',
+        event_date: '2026-12-25T18:00:00Z',
+        location: 'FIIS',
+        category: 'Workshop',
+        area_scope: 'ID',
+        thumbnail_url: '/img.webp',
+        status: 'draft',
+      }),
+      USERS.delegateId.id,
+      USERS.delegateId.email,
+      'delegate',
+    ],
+  );
+  const eventId = created.rows[0].data.id;
+
+  // 1. service_role con claim sub distinto de p_actor_id no debe duplicar la fila de auditoría
+  await db.exec(
+    `SET ROLE service_role; SELECT set_config('request.jwt.claim.sub', '${USERS.admin.id}', false);`,
+  );
+  await db.query(
+    "SELECT public.cms_event_transition_status($1::uuid, 'draft', 'published', 'approve_publish', $2::uuid, $3::text, 'director')",
+    [eventId, USERS.directorId.id, USERS.directorId.email],
+  );
+  await resetSession(db);
+
+  const transitionLogs = await db.query(
+    `SELECT action, actor_id, actor_email, metadata->>'source' AS source
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_events' AND entity_id = $1 AND action = 'approve_publish'
+     ORDER BY created_at ASC, id ASC`,
+    [eventId],
+  );
+  assert.deepEqual(transitionLogs.rows, [
+    {
+      action: 'approve_publish',
+      actor_id: USERS.directorId.id,
+      actor_email: USERS.directorId.email,
+      source: null,
+    },
+  ]);
+
+  // 2. Una sesión authenticated no puede omitir la auditoría forzando app.cms_audit_handled = 'true'
+  await asAuthenticated(db, USERS.delegateId.id);
+  await db.exec("SELECT set_config('app.cms_audit_handled', 'true', false);");
+  await db.query("UPDATE public.cms_events SET title = 'Intento Bypass Audit' WHERE id = $1", [
+    eventId,
+  ]);
+  await db.exec("SELECT set_config('app.cms_audit_handled', '', false);");
+  await resetSession(db);
+
+  const updateLogs = await db.query(
+    `SELECT action, actor_id, actor_email, metadata->>'source' AS source
+     FROM public.cms_audit_logs
+     WHERE entity_type = 'cms_events' AND entity_id = $1 AND action = 'update'`,
+    [eventId],
+  );
+  assert.deepEqual(updateLogs.rows, [
+    {
+      action: 'update',
+      actor_id: USERS.delegateId.id,
+      actor_email: USERS.delegateId.email,
+      source: 'direct_table_write',
+    },
+  ]);
 });

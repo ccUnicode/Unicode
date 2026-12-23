@@ -1,6 +1,7 @@
 /**
  * Autenticación y resolución de sesión unificada del CMS Unicode.
- * Alineado con `#187` (CMS-10: Supabase Auth + cookies HTTP-Only + `locals.user`).
+ * Unifica `#187` (CMS-10: Supabase Auth + cookies HTTP-Only + `src/middleware.ts` + `locals.user`)
+ * con la resolución de actor usada por los endpoints de dominio (`resolveCmsActor`).
  *
  * Prioridad de `resolveCmsActor(request, locals)`:
  * 1. `locals.user` inyectado por `src/middleware.ts` (#187) — evita releer cookies
@@ -9,7 +10,7 @@
  * 3. Fallback a token Bearer/cookie cuando la ruta se invoca sin middleware.
  */
 import type { AstroCookies } from 'astro';
-import type { Session, User } from '@supabase/supabase-js';
+import type { Session, SupabaseClient, User } from '@supabase/supabase-js';
 import {
   CMS_AREA_SCOPES,
   CMS_DB_ROLES,
@@ -33,12 +34,18 @@ interface PermissionRow {
   updated_at?: string;
 }
 
-/** Nombres estandarizados de las cookies HTTP-Only de Supabase Auth (CMS-10 / #187) */
+export interface VerifyCmsSessionDeps {
+  anonClient?: Pick<SupabaseClient, 'auth'>;
+  loadPermissions?: (userId: string) => Promise<CmsUserPermissions | null>;
+}
+
+/** Nombres estandarizados de las cookies HTTP-Only de Supabase Auth */
 export const CMS_AUTH_COOKIES = {
   ACCESS_TOKEN: 'sb-access-token',
   REFRESH_TOKEN: 'sb-refresh-token',
 } as const;
 
+/** Configuración de seguridad para cookies HTTP-Only de sesión */
 export function getAuthCookieOptions() {
   const isProd = import.meta.env.PROD || process.env.NODE_ENV === 'production';
   return {
@@ -46,10 +53,14 @@ export function getAuthCookieOptions() {
     secure: isProd,
     sameSite: 'lax' as const,
     path: '/',
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: 60 * 60 * 24 * 7, // 7 días de persistencia
   };
 }
 
+/**
+ * Traduce el rol físico de la base de datos (`cms_user_permissions.role`)
+ * a la capa lógica de la aplicación (`CmsRole` y `canPublish`).
+ */
 export function mapDbRoleToAppRole(dbRole: CmsDbRole): { role: CmsRole; canPublish: boolean } {
   switch (dbRole) {
     case 'admin':
@@ -65,6 +76,9 @@ export function mapDbRoleToAppRole(dbRole: CmsDbRole): { role: CmsRole; canPubli
   }
 }
 
+/**
+ * Setea las cookies HTTP-Only de acceso y refresco de forma segura.
+ */
 export function setAuthCookies(
   cookies: AstroCookies,
   accessToken: string,
@@ -77,6 +91,9 @@ export function setAuthCookies(
   }
 }
 
+/**
+ * Elimina las cookies de autenticación de la sesión del usuario.
+ */
 export function clearAuthCookies(cookies: AstroCookies): void {
   const options = { path: '/' };
   cookies.delete(CMS_AUTH_COOKIES.ACCESS_TOKEN, options);
@@ -120,6 +137,10 @@ function isCmsSessionUser(value: unknown): value is CmsSessionUser {
   );
 }
 
+/**
+ * Convierte el `CmsSessionUser` inyectado por el middleware en el `CmsActor`
+ * esperado por los servicios de dominio (`events-service`, etc.).
+ */
 export function sessionUserToCmsActor(user: CmsSessionUser): CmsActor {
   let dbRole: CmsDbRole;
   if (user.dbRole && isCmsDbRole(user.dbRole)) {
@@ -141,6 +162,9 @@ export function sessionUserToCmsActor(user: CmsSessionUser): CmsActor {
   };
 }
 
+/**
+ * Obtiene los permisos editoriales del usuario desde la tabla `cms_user_permissions`.
+ */
 export async function getCmsUserPermissions(userId: string): Promise<CmsUserPermissions | null> {
   try {
     const client = getCmsServiceClient();
@@ -155,6 +179,7 @@ export async function getCmsUserPermissions(userId: string): Promise<CmsUserPerm
     }
 
     const { role, canPublish } = mapDbRoleToAppRole(data.role);
+
     return {
       id: data.user_id,
       email: data.email,
@@ -166,11 +191,16 @@ export async function getCmsUserPermissions(userId: string): Promise<CmsUserPerm
       createdAt: data.created_at ?? '',
       updatedAt: data.updated_at ?? '',
     };
-  } catch {
+  } catch (err) {
+    console.error('[CMS Auth] Error al obtener permisos de usuario:', err);
     return null;
   }
 }
 
+/**
+ * Autentica un usuario con email y contraseña mediante Supabase Auth.
+ * Valida que exista y esté activo en `cms_user_permissions`.
+ */
 export async function signInCmsUser(
   email: string,
   password: string,
@@ -192,6 +222,7 @@ export async function signInCmsUser(
   }
 
   const permissions = await getCmsUserPermissions(authData.user.id);
+
   if (!permissions) {
     await anonClient.auth.signOut();
     throw new Error('No tienes permisos de acceso asignados al CMS.');
@@ -209,18 +240,30 @@ export async function signInCmsUser(
   };
 }
 
+/**
+ * Cierra la sesión en Supabase y limpia las cookies HTTP-Only.
+ */
 export async function signOutCmsUser(cookies: AstroCookies): Promise<void> {
   try {
     const accessToken = cookies.get(CMS_AUTH_COOKIES.ACCESS_TOKEN)?.value;
     if (accessToken) {
       await getCmsAnonClient().auth.signOut();
     }
+  } catch (err) {
+    console.warn('[CMS Auth] Advertencia al cerrar sesión en Supabase:', err);
   } finally {
     clearAuthCookies(cookies);
   }
 }
 
-export async function verifyCmsSession(cookies: AstroCookies): Promise<CmsSessionUser | null> {
+/**
+ * Verifica la sesión activa del usuario a partir de las cookies HTTP-Only de Astro.
+ * Gestiona automáticamente la revalidación con el refresh token si el access token expiró.
+ */
+export async function verifyCmsSession(
+  cookies: AstroCookies,
+  deps?: VerifyCmsSessionDeps,
+): Promise<CmsSessionUser | null> {
   const accessToken = cookies.get(CMS_AUTH_COOKIES.ACCESS_TOKEN)?.value;
   const refreshToken = cookies.get(CMS_AUTH_COOKIES.REFRESH_TOKEN)?.value;
 
@@ -228,9 +271,11 @@ export async function verifyCmsSession(cookies: AstroCookies): Promise<CmsSessio
     return null;
   }
 
-  const anonClient = getCmsAnonClient();
+  const anonClient = deps?.anonClient ?? getCmsAnonClient();
+  const loadPermissions = deps?.loadPermissions ?? getCmsUserPermissions;
   let user: User | null = null;
 
+  // 1. Validar el token de acceso actual
   if (accessToken) {
     const { data, error } = await anonClient.auth.getUser(accessToken);
     if (!error && data?.user) {
@@ -238,6 +283,7 @@ export async function verifyCmsSession(cookies: AstroCookies): Promise<CmsSessio
     }
   }
 
+  // 2. Si el token expiró o falló pero hay refresh token, intentar refrescar
   if (!user && refreshToken) {
     try {
       const { data: refreshData, error: refreshError } = await anonClient.auth.refreshSession({
@@ -262,7 +308,8 @@ export async function verifyCmsSession(cookies: AstroCookies): Promise<CmsSessio
     return null;
   }
 
-  const permissions = await getCmsUserPermissions(user.id);
+  // 3. Cargar permisos asociados al usuario desde cms_user_permissions
+  const permissions = await loadPermissions(user.id);
   if (!permissions || !permissions.isActive) {
     return null;
   }

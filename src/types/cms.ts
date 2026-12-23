@@ -1,6 +1,10 @@
 /**
- * Contratos de tipos estrictos unificados para el módulo CMS Unicode (`cms_*`).
- * Alineado con `#187` (CMS-10: Auth/Middleware) y `supabase/migrations/20261122_cms_core.sql`.
+ * ==============================================================================
+ * UNICODE CMS - Contratos de Tipos e Interfaces TypeScript Unificados
+ * ==============================================================================
+ * Unifica los contratos de arquitectura/auth (`#187` / CMS-10) con los modelos
+ * físicos y DTOs de backend implementados sobre `supabase/migrations/20261122_cms_core.sql`
+ * (CMS-9 / CMS-13).
  */
 
 // ------------------------------------------------------------------------------
@@ -17,6 +21,7 @@ export const CMS_CONTENT_STATUSES = [
 export type CmsEditorialStatus = (typeof CMS_CONTENT_STATUSES)[number];
 export type CmsContentStatus = CmsEditorialStatus;
 
+/** Transiciones permitidas entre estados editoriales */
 export const CMS_ALLOWED_STATUS_TRANSITIONS: Record<
   CmsEditorialStatus,
   readonly CmsEditorialStatus[]
@@ -35,6 +40,7 @@ export const CMS_ALLOWED_STATUS_TRANSITIONS: Record<
 export const CMS_AREA_IDS = ['ID', 'RRPP', 'GTH', 'ACD', 'DCC', 'LGE', 'FIN'] as const;
 export type CmsAreaId = (typeof CMS_AREA_IDS)[number];
 
+/** Alcance de permisos: áreas específicas o acceso global (ALL) */
 export const CMS_AREA_SCOPES = [
   'ALL',
   'ID',
@@ -45,10 +51,9 @@ export const CMS_AREA_SCOPES = [
   'LGE',
   'FIN',
 ] as const;
-
 export type CmsAreaScope = (typeof CMS_AREA_SCOPES)[number];
 
-/** Roles del sistema CMS (capa lógica de aplicación — compatible con CMS-10 / #187) */
+/** Roles del sistema CMS (capa lógica de aplicación — CMS-10 / #187) */
 export type CmsRole = 'admin' | 'approver' | 'editor';
 
 /** Roles físicos en la base de datos (`public.cms_user_permissions.role`) */
@@ -56,7 +61,7 @@ export const CMS_DB_ROLES = ['admin', 'dcc', 'director', 'delegate'] as const;
 export const CMS_ROLES = CMS_DB_ROLES;
 export type CmsDbRole = (typeof CMS_DB_ROLES)[number];
 
-/** Permisos del usuario CMS en capa de aplicación (CMS-10 / #187) */
+/** Permisos del usuario CMS inyectados en la sesión (CMS-10 / #187) */
 export interface CmsUserPermissions {
   id: string;
   email: string;
@@ -70,7 +75,7 @@ export interface CmsUserPermissions {
   updatedAt: string;
 }
 
-/** Usuario autenticado inyectado en `Astro.locals.user` por `src/middleware.ts` (#187) */
+/** Usuario autenticado disponible en `Astro.locals.user` (inyectado por `src/middleware.ts`) */
 export interface CmsSessionUser {
   id: string;
   email: string;
@@ -125,12 +130,12 @@ export interface CmsEventSpeaker {
   name: string;
   role?: string | null;
   company?: string | null;
-  image?: string | null;
+  image?: string | null; // Storage path o URL externa
 }
 
 /** Modelo de aplicación para eventos del CMS (CMS-2 / CMS-10) */
 export interface CmsEvent {
-  id: string;
+  id: string; // UUID v4
   title: string;
   slug: string;
   topic?: string | null;
@@ -138,13 +143,13 @@ export interface CmsEvent {
   shortDescription?: string | null;
   eventType: CmsEventType;
   status: CmsEditorialStatus;
-  date: string;
-  time?: string | null;
+  date: string; // ISO-8601 o fecha descriptiva
+  time?: string | null; // Ej. "09:30 AM – 01:00 PM"
   location: string;
   category?: string | null;
   attendees?: number | null;
   speakers: CmsEventSpeaker[];
-  image: string;
+  image: string; // Banner principal (path en bucket `cms-media` o URL externa)
   backgroundImage?: string | null;
   registrationUrl?: string | null;
   externalLink?: string | null;
@@ -160,6 +165,7 @@ export interface CmsEvent {
   updatedAt: string;
 }
 
+/** DTO para la creación de un nuevo evento (modelo CMS-2) */
 export interface CreateCmsEventInput {
   title: string;
   slug?: string;
@@ -181,16 +187,19 @@ export interface CreateCmsEventInput {
   featuredInHome?: boolean;
 }
 
+/** DTO para la actualización de un evento existente (modelo CMS-2) */
 export interface UpdateCmsEventInput extends Partial<CreateCmsEventInput> {
   id: string;
 }
 
+/** DTO para cambio de estado editorial (modelo CMS-2) */
 export interface TransitionCmsEventStatusInput {
   id: string;
   targetStatus: CmsEditorialStatus;
   reason?: string;
 }
 
+/** Parámetros de filtrado para consultas de eventos (modelo CMS-2) */
 export interface CmsEventFilterParams {
   status?: CmsEditorialStatus;
   eventType?: CmsEventType;
@@ -306,15 +315,15 @@ export interface CmsPaginatedResult<T> {
 }
 
 // ------------------------------------------------------------------------------
-// 4. Módulo de Convocatoria Pública (`recruitment_config.settings`)
+// 4. Módulo de Convocatoria Pública (Parámetros para /call en recruitment_config)
 // ------------------------------------------------------------------------------
 
 export interface CmsCallScheduleStage {
   id: string;
   title: string;
   description?: string;
-  startDate: string;
-  endDate: string;
+  startDate: string; // ISO-8601 con zona horaria
+  endDate: string; // ISO-8601 con zona horaria
   status: 'upcoming' | 'active' | 'completed';
   order: number;
 }
@@ -329,6 +338,7 @@ export interface CmsCallAreaRequirement {
   enabled: boolean;
 }
 
+/** Configuración pública de Convocatoria visible en /call */
 export interface CmsCallPublicSettings {
   enabled: boolean;
   title: string;
@@ -343,13 +353,14 @@ export interface CmsCallPublicSettings {
   bannerImageUrl?: string | null;
 }
 
+/** DTO para actualizar los parámetros públicos de convocatoria */
 export interface UpdateCmsCallPublicSettingsInput {
   settings: Partial<CmsCallPublicSettings>;
   reason: string;
 }
 
 // ------------------------------------------------------------------------------
-// 5. Auditoría y Trazabilidad (`cms_audit_logs`)
+// 5. Auditoría y Trazabilidad (`cms_audit_logs` / `recruitment_config_events`)
 // ------------------------------------------------------------------------------
 
 export interface CmsAuditLogInsert {
@@ -373,7 +384,7 @@ export interface CmsAuditLogEntry {
   id: string;
   entityType: 'event' | 'call_config' | 'user_permission';
   entityId: string;
-  action: CmsAuditAction;
+  action: CmsAuditAction | 'transition_status' | 'publish' | 'delete';
   actorId: string;
   actorEmail: string;
   beforeValue?: Record<string, unknown> | null;
@@ -478,7 +489,7 @@ export interface CmsAuditLogFilters {
 }
 
 // ------------------------------------------------------------------------------
-// 6. Respuestas de API y Cabeceras de Rendimiento SWR (CMS-10 / #187)
+// 6. Respuestas de API y Cabeceras de Rendimiento SWR
 // ------------------------------------------------------------------------------
 
 export interface CmsApiResponse<T> {
@@ -497,10 +508,20 @@ export interface CmsApiResponse<T> {
   };
 }
 
+/** Cabeceras de caché estandarizadas según la estrategia SWR acordada */
 export const CMS_CACHE_HEADERS = {
+  /**
+   * Rutas públicas dinámicas alimentadas por el CMS (/events, /call):
+   * Caché en CDN por 60 segundos con stale-while-revalidate por 10 minutos.
+   * Garantiza LCP < 2.5s y sincronización inmediata tras publicaciones.
+   */
   PUBLIC_DYNAMIC: {
     'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=600',
   },
+  /**
+   * Rutas del panel administrativo (/admin/*) y endpoints de mutación:
+   * Bloqueo estricto de caché para garantizar datos frescos y seguridad.
+   */
   ADMIN_PRIVATE: {
     'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
     Pragma: 'no-cache',

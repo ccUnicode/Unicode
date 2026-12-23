@@ -516,7 +516,8 @@ DECLARE
     v_title       varchar(200);
     v_operation   text;
 BEGIN
-    IF auth.uid() IS NULL AND current_setting('app.cms_audit_handled', true) = 'true' THEN
+    IF current_setting('app.cms_audit_handled', true) = 'true'
+       AND COALESCE(NULLIF(current_setting('role', true), 'none'), session_user) NOT IN ('authenticated', 'anon') THEN
         RETURN COALESCE(NEW, OLD);
     END IF;
 
@@ -624,6 +625,146 @@ DROP TRIGGER IF EXISTS trg_cms_events_audit_direct ON public.cms_events;
 CREATE TRIGGER trg_cms_events_audit_direct
     AFTER INSERT OR UPDATE OR DELETE ON public.cms_events
     FOR EACH ROW EXECUTE FUNCTION public.cms_events_audit_direct_write();
+
+-- 12.1.1 Trigger de auditoría automática en la misma operación para el resto de tablas editoriales
+--        (`cms_projects`, `cms_news`, `cms_alliances`, `cms_metrics`, `cms_board_members`)
+CREATE OR REPLACE FUNCTION public.cms_content_audit_direct_write()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_actor_id    uuid;
+    v_actor_email text;
+    v_actor_role  text;
+    v_action      text;
+    v_from_status public.cms_content_status;
+    v_to_status   public.cms_content_status;
+    v_row         jsonb;
+    v_entity_id   uuid;
+    v_area_scope  varchar(20);
+    v_slug        text;
+    v_label       text;
+    v_operation   text;
+BEGIN
+    IF current_setting('app.cms_audit_handled', true) = 'true'
+       AND COALESCE(NULLIF(current_setting('role', true), 'none'), session_user) NOT IN ('authenticated', 'anon') THEN
+        RETURN COALESCE(NEW, OLD);
+    END IF;
+
+    IF TG_OP = 'UPDATE'
+       AND OLD.status IS NOT DISTINCT FROM NEW.status
+       AND (to_jsonb(OLD) - 'updated_at') = (to_jsonb(NEW) - 'updated_at') THEN
+        RETURN NEW;
+    END IF;
+
+    IF auth.uid() IS NOT NULL THEN
+        SELECT p.user_id, p.email, p.role
+        INTO v_actor_id, v_actor_email, v_actor_role
+        FROM public.cms_user_permissions p
+        WHERE p.user_id = auth.uid()
+        LIMIT 1;
+    END IF;
+
+    v_actor_id := COALESCE(v_actor_id, auth.uid());
+    v_actor_email := COALESCE(v_actor_email, 'sistema@ccunicode.org');
+
+    v_row := CASE WHEN TG_OP = 'DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END;
+    v_entity_id := (v_row->>'id')::uuid;
+    v_area_scope := COALESCE(
+        v_row->>'area_scope',
+        CASE WHEN TG_TABLE_NAME = 'cms_alliances' THEN 'RRPP' ELSE 'ALL' END
+    );
+    v_slug := COALESCE(v_row->>'slug', v_row->>'metric_key');
+    v_label := COALESCE(v_row->>'title', v_row->>'name', v_row->>'full_name', v_row->>'label');
+
+    IF TG_OP = 'INSERT' THEN
+        v_action := 'create';
+        v_from_status := NULL;
+        v_to_status := NEW.status;
+        v_operation := NULL;
+    ELSIF TG_OP = 'DELETE' THEN
+        v_action := 'archive';
+        v_from_status := OLD.status;
+        v_to_status := NULL;
+        v_operation := 'hard_delete';
+    ELSE
+        v_from_status := OLD.status;
+        v_to_status := NEW.status;
+        v_operation := NULL;
+        IF OLD.status IS NOT DISTINCT FROM NEW.status THEN
+            v_action := 'update';
+        ELSIF NEW.status = 'pending_review' THEN
+            v_action := 'submit_review';
+        ELSIF NEW.status = 'published' THEN
+            v_action := 'approve_publish';
+        ELSIF NEW.status = 'archived' THEN
+            v_action := 'archive';
+        ELSIF OLD.status = 'archived' AND NEW.status = 'draft' THEN
+            v_action := 'restore';
+        ELSE
+            v_action := 'reject_to_draft';
+        END IF;
+    END IF;
+
+    INSERT INTO public.cms_audit_logs (
+        entity_type,
+        entity_id,
+        action,
+        from_status,
+        to_status,
+        actor_id,
+        actor_email,
+        area_scope,
+        metadata
+    )
+    VALUES (
+        TG_TABLE_NAME,
+        v_entity_id,
+        v_action,
+        v_from_status,
+        v_to_status,
+        v_actor_id,
+        v_actor_email,
+        v_area_scope,
+        jsonb_strip_nulls(jsonb_build_object(
+            'slug', v_slug,
+            'title', v_label,
+            'role', v_actor_role,
+            'operation', v_operation,
+            'source', 'direct_table_write'
+        ))
+    );
+
+    RETURN COALESCE(NEW, OLD);
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_cms_projects_audit_direct ON public.cms_projects;
+CREATE TRIGGER trg_cms_projects_audit_direct
+    AFTER INSERT OR UPDATE OR DELETE ON public.cms_projects
+    FOR EACH ROW EXECUTE FUNCTION public.cms_content_audit_direct_write();
+
+DROP TRIGGER IF EXISTS trg_cms_news_audit_direct ON public.cms_news;
+CREATE TRIGGER trg_cms_news_audit_direct
+    AFTER INSERT OR UPDATE OR DELETE ON public.cms_news
+    FOR EACH ROW EXECUTE FUNCTION public.cms_content_audit_direct_write();
+
+DROP TRIGGER IF EXISTS trg_cms_alliances_audit_direct ON public.cms_alliances;
+CREATE TRIGGER trg_cms_alliances_audit_direct
+    AFTER INSERT OR UPDATE OR DELETE ON public.cms_alliances
+    FOR EACH ROW EXECUTE FUNCTION public.cms_content_audit_direct_write();
+
+DROP TRIGGER IF EXISTS trg_cms_metrics_audit_direct ON public.cms_metrics;
+CREATE TRIGGER trg_cms_metrics_audit_direct
+    AFTER INSERT OR UPDATE OR DELETE ON public.cms_metrics
+    FOR EACH ROW EXECUTE FUNCTION public.cms_content_audit_direct_write();
+
+DROP TRIGGER IF EXISTS trg_cms_board_members_audit_direct ON public.cms_board_members;
+CREATE TRIGGER trg_cms_board_members_audit_direct
+    AFTER INSERT OR UPDATE OR DELETE ON public.cms_board_members
+    FOR EACH ROW EXECUTE FUNCTION public.cms_content_audit_direct_write();
 
 -- 12.2 Funciones RPC atómicas para `cms_events` (mutación + auditoría en una sola transacción)
 CREATE OR REPLACE FUNCTION public.cms_event_create(
