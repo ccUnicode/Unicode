@@ -581,10 +581,22 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   document.getElementById("toggle-password")!.addEventListener("click", () => { emailInput.value = ""; showStep("email"); });
   document.getElementById("change-email")!.addEventListener("click", () => { codeInput.value = ""; showStep("email"); });
 
-  /** All directors can view every area; GTH and the super admin also reach the GTH panel. */
+  /** All directors can view every area; GTH and super admin manage the call, while DCC and area directors manage/propose area requirements. */
   function applySession(session: Session) {
     const managesCall = session.role === "admin" || session.role === "demo" || session.area === "GTH";
-    document.getElementById("gth-panel-link")!.classList.toggle("hidden", !managesCall);
+    const isDcc = session.role === "director" && session.area === "DCC";
+    const panelLink = document.getElementById("gth-panel-link") as HTMLAnchorElement;
+    panelLink.classList.remove("hidden");
+    if (managesCall) {
+      panelLink.href = "/admin/recruitment";
+      panelLink.innerHTML = `<span class="sm:hidden">GTH</span><span class="hidden sm:inline">Panel GTH</span>`;
+    } else if (isDcc) {
+      panelLink.href = "/admin/recruitment#area-profiles";
+      panelLink.innerHTML = `<span class="sm:hidden">Áreas</span><span class="hidden sm:inline">Convocatoria y Áreas</span>`;
+    } else {
+      panelLink.href = "/admin/recruitment#area-profiles";
+      panelLink.innerHTML = `<span class="sm:hidden">Requisitos</span><span class="hidden sm:inline">Requisitos de área</span>`;
+    }
     const user = document.getElementById("session-user")!;
     user.classList.toggle("hidden", session.role !== "demo");
     user.textContent = session.role === "director" ? session.email : session.role === "demo" ? "Demostración · datos ficticios" : "Super admin";
@@ -618,11 +630,14 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     dashboardScreen.classList.remove("hidden");
     document.getElementById("admin-notice")!.hidden = true;
     applySession(session);
-    // Coming back from the GTH panel's sign-in: return there if this session may manage the call.
+    // Coming back from the recruitment panel's sign-in: return there if signed in.
     const params = new URLSearchParams(location.search);
     const managesCall = session.role === "admin" || session.role === "demo" || session.area === "GTH";
-    if (params.get("volver") === "gth" && managesCall) { location.replace("/admin/recruitment"); return; }
-    if (params.has("sin_gth") || params.get("volver") === "gth") showNotice("El Panel GTH es solo para directores de GTH. Aquí puedes ver todas las áreas; solo puedes gestionar la tuya.");
+    if (params.get("volver") === "gth") {
+      location.replace(managesCall ? "/admin/recruitment" : "/admin/recruitment#area-profiles");
+      return;
+    }
+    if (params.has("sin_gth")) showNotice("El Panel GTH es solo para directores de GTH. Aquí puedes ver todas las áreas y proponer los requisitos de tu área.");
     if (location.search) history.replaceState(null, "", "/admin");
     if (session.role === "demo") showNotice("Demo · Datos ficticios · Solo lectura");
     showView("summary");

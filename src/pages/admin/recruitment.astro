@@ -29,6 +29,8 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       <p id="admin-message" class="message" role="status" aria-live="polite" hidden></p>
       <nav class="admin-nav" aria-label="Secciones de gestión">
         <button type="button" data-panel="configuration" aria-current="page">Configuración</button>
+        <button type="button" data-panel="area-profiles">Perfiles por área <span id="pending-profiles-badge" class="count" hidden>0</span></button>
+        <button type="button" data-panel="archive-history">Archivo e Historial</button>
         <button type="button" data-panel="applications">Postulaciones <span id="application-count" class="count">0</span></button>
         <button type="button" data-panel="communications">Comunicaciones</button>
         <button type="button" data-panel="access">Accesos</button>
@@ -40,7 +42,44 @@ Astro.response.headers.set('Cache-Control', 'no-store');
             <div><h2 id="config-title">Convocatoria</h2><p class="muted">Las fechas se guardan en horario de Lima (UTC−5).</p></div>
             <span id="config-state" class="badge">Cargando…</span>
           </div>
+          <p id="config-readonly-banner" class="message" hidden>Modo lectura: puedes consultar el estado de la convocatoria, fechas de etapas y enlaces de postulación. Solo GTH y administración modifican la configuración general.</p>
           <section class="status-card" aria-labelledby="status-title"><h3 id="status-title" class="sr-only">Estado de las conexiones</h3><ul id="connection-status" class="status-list"></ul></section>
+
+          <fieldset class="panel status-links-panel">
+            <legend>Estado vigente y enlaces de postulación</legend>
+            <div class="call-status-overview">
+              <div class="call-status-meta">
+                <span id="call-effective-pill" class="badge status">Verificando estado…</span>
+                <p id="call-effective-desc" class="muted">Revisa si la convocatoria acepta postulaciones públicas actualmente.</p>
+              </div>
+              <button type="button" id="quick-toggle-call" class="secondary">Cambiar estado</button>
+            </div>
+            <div class="links-preview-grid">
+              <div class="link-copy-card">
+                <span class="link-copy-label">Página pública de convocatoria</span>
+                <div class="link-copy-row">
+                  <input id="preview-public-call-url" type="text" readonly aria-label="Enlace público de convocatoria" />
+                  <button type="button" class="secondary copy-link-btn" data-copy-target="preview-public-call-url">Copiar</button>
+                  <a id="open-public-call-url" href="/call" target="_blank" rel="noopener noreferrer" class="secondary link-open-btn">Abrir</a>
+                </div>
+              </div>
+              <div class="link-copy-card">
+                <span class="link-copy-label">Formulario directo de postulación</span>
+                <div class="link-copy-row">
+                  <input id="preview-apply-form-url" type="text" readonly aria-label="Enlace directo de postulación" />
+                  <button type="button" class="secondary copy-link-btn" data-copy-target="preview-apply-form-url">Copiar</button>
+                  <a id="open-apply-form-url" href="/postular" target="_blank" rel="noopener noreferrer" class="secondary link-open-btn">Abrir</a>
+                </div>
+              </div>
+            </div>
+            <div class="field-grid">
+              <label>Ruta de convocatoria<input name="publicCallPath" maxlength="120" placeholder="/call" /></label>
+              <label>Ruta del formulario<input name="applicationFormPath" maxlength="120" placeholder="/postular" /></label>
+              <label>Enlace alternativo externo <span class="optional">Opcional</span><input name="externalFormUrl" type="url" maxlength="500" placeholder="https://forms.gle/..." /></label>
+              <label>Enlace de guía / bases <span class="optional">Opcional</span><input name="guideUrl" type="url" maxlength="500" placeholder="https://..." /></label>
+            </div>
+          </fieldset>
+
           <fieldset class="panel">
             <legend>Publicación y plazos</legend>
             <div class="field-grid">
@@ -50,8 +89,17 @@ Astro.response.headers.set('Cache-Control', 'no-store');
               <label>Prórroga <span class="optional">Opcional</span><input name="extensionAt" type="datetime-local" /></label>
               <label>Recordar cada (horas)<input name="inactivityHours" type="number" min="1" max="720" step="1" required /><small>Mientras un borrador no avance, se le recuerda terminar cada este número de horas.</small></label>
             </div>
-            <label class="check-line"><input name="enabled" type="checkbox" /> Habilitar convocatoria dentro del plazo configurado</label>
+            <label class="check-line"><input name="enabled" type="checkbox" /> Habilitar convocatoria dentro del plazo configurado (Abierta)</label>
             <p class="muted note">Para abrir, configura fechas, al menos un área y dos preguntas activas por categoría.</p>
+          </fieldset>
+
+          <fieldset class="panel">
+            <legend>Fechas de etapas del proceso</legend>
+            <p class="muted note">Define el cronograma referencial de etapas para el equipo evaluador y las comunicaciones de la convocatoria.</p>
+            <div id="stage-dates-config" class="stack compact"></div>
+            <div class="stage-actions">
+              <button type="button" id="add-stage-btn" class="secondary">+ Agregar etapa</button>
+            </div>
           </fieldset>
 
           <fieldset class="panel">
@@ -99,6 +147,107 @@ Astro.response.headers.set('Cache-Control', 'no-store');
             <button type="submit" class="primary" id="save-config">Guardar configuración</button>
           </div>
         </form>
+      </section>
+
+      <section id="panel-area-profiles" aria-labelledby="area-profiles-title" hidden>
+        <div class="section-heading">
+          <div>
+            <h2 id="area-profiles-title">Perfiles buscados y requisitos por área</h2>
+            <p class="muted">Editor estructurado conectado a <code>recruitment_config</code>. GTH y DCC pueden editar y publicar todas las áreas; cada director puede proponer cambios para su propia área.</p>
+          </div>
+          <span id="area-profile-status-badge" class="badge">Publicado</span>
+        </div>
+
+        <p id="area-profiles-role-banner" class="message" hidden></p>
+
+        <div id="area-profile-tabs" class="area-profile-tabs" role="tablist" aria-label="Áreas de UNICODE"></div>
+
+        <div id="area-proposal-banner" class="panel proposal-review-box" hidden>
+          <div class="proposal-review-head">
+            <div>
+              <span class="badge status status-progress">Propuesta pendiente de revisión</span>
+              <p id="proposal-meta" class="muted"></p>
+            </div>
+            <div id="proposal-review-actions" class="button-row">
+              <button type="button" id="proposal-load-btn" class="secondary">Cargar en editor</button>
+              <button type="button" id="proposal-approve-btn" class="primary">Aprobar y publicar</button>
+              <button type="button" id="proposal-reject-btn" class="danger-button">Rechazar</button>
+            </div>
+          </div>
+          <p id="proposal-note-display" class="proposal-note"></p>
+          <div id="proposal-preview-grid" class="proposal-preview-grid"></div>
+        </div>
+
+        <form id="area-profile-form" class="panel stack">
+          <div class="area-profile-form-head">
+            <div>
+              <h3 id="area-profile-heading">Investigación y Desarrollo (ID)</h3>
+              <p id="area-profile-updated-meta" class="muted"></p>
+            </div>
+            <span id="area-profile-permission-tag" class="badge">Lectura</span>
+          </div>
+
+          <label>
+            Resumen del perfil buscado
+            <textarea name="profileSummary" rows="2" maxlength="600" placeholder="Describe brevemente el enfoque del área y el perfil general buscado."></textarea>
+          </label>
+
+          <div class="profile-lists-grid">
+            <div class="profile-list-card">
+              <div class="profile-list-head">
+                <h4>¿Qué buscamos?</h4>
+                <button type="button" class="secondary add-profile-item-btn" data-list-key="whatWeLookFor">+ Agregar</button>
+              </div>
+              <div id="list-whatWeLookFor" class="profile-items-stack"></div>
+            </div>
+
+            <div class="profile-list-card">
+              <div class="profile-list-head">
+                <h4>Valoramos...</h4>
+                <button type="button" class="secondary add-profile-item-btn" data-list-key="weValue">+ Agregar</button>
+              </div>
+              <div id="list-weValue" class="profile-items-stack"></div>
+            </div>
+
+            <div class="profile-list-card">
+              <div class="profile-list-head">
+                <h4>¿Qué ganas al unirte?</h4>
+                <button type="button" class="secondary add-profile-item-btn" data-list-key="whatYouWin">+ Agregar</button>
+              </div>
+              <div id="list-whatYouWin" class="profile-items-stack"></div>
+            </div>
+          </div>
+
+          <label id="area-profile-note-field">
+            Nota de revisión / motivo del cambio <span class="optional">Opcional</span>
+            <input name="profileNote" maxlength="500" placeholder="Ej. Actualización de stack técnico para convocatoria 2026-2" />
+          </label>
+
+          <div class="save-bar" id="area-profile-save-bar">
+            <p class="muted" id="area-profile-save-info">Selecciona o edita los requisitos del área.</p>
+            <div class="button-row">
+              <button type="submit" class="primary" id="save-area-profile-btn">Publicar requisitos</button>
+            </div>
+          </div>
+        </form>
+
+        <section id="config-history-section" class="panel stack compact history-panel" aria-labelledby="history-title">
+          <div class="section-heading">
+            <div>
+              <h3 id="history-title">Historial de revisiones</h3>
+              <p class="muted">Registro inmutable en <code>recruitment_config_events</code> de cambios en la convocatoria y requisitos por área.</p>
+            </div>
+            <div class="button-row">
+              <select id="history-filter" aria-label="Filtrar historial">
+                <option value="all">Todos los cambios</option>
+                <option value="profiles">Perfiles por área</option>
+                <option value="configuration">Configuración general</option>
+              </select>
+              <button type="button" id="refresh-history-btn" class="secondary">Actualizar</button>
+            </div>
+          </div>
+          <ol id="config-history-list" class="history config-history-list"></ol>
+        </section>
       </section>
 
       <section id="panel-access" aria-labelledby="access-title" hidden>
@@ -232,6 +381,108 @@ Astro.response.headers.set('Cache-Control', 'no-store');
           <div class="save-bar" id="templates-save-bar"><p class="muted" id="templates-save-info">Los cambios se aplican al guardar.</p><button type="submit" class="primary">Guardar plantillas</button></div>
         </form>
       </section>
+
+      <section id="panel-archive-history" aria-labelledby="archive-history-title" hidden>
+        <div class="section-heading">
+          <div>
+            <h2 id="archive-history-title">Archivo de Eventos e Historial de Convocatorias</h2>
+            <p class="muted">Archiva eventos concluidos sin eliminar registros en <code>cms_events</code> y consulta la auditoría completa de <code>recruitment_config_events</code>.</p>
+          </div>
+          <div class="button-row">
+            <button type="button" id="toggle-event-create-btn" class="primary">+ Registrar evento</button>
+            <button type="button" id="refresh-archive-btn" class="secondary">Actualizar</button>
+          </div>
+        </div>
+
+        <form id="cms-event-create-form" class="panel stack compact" hidden>
+          <div class="section-heading">
+            <div>
+              <h3>Registrar evento en el CMS</h3>
+              <p class="muted">Crea un evento en <code>cms_events</code> para gestionarlo o archivarlo cuando concluya.</p>
+            </div>
+            <button type="button" id="cancel-event-create-btn" class="secondary">Cancelar</button>
+          </div>
+          <div class="field-grid">
+            <label class="wide">Título del evento<input name="eventTitle" required maxlength="200" placeholder="Ej. Tech Day UNICODE 2026" /></label>
+            <label>Área organizadora<select name="eventArea" required></select></label>
+            <label>Estado inicial<select name="eventStatus"><option value="published">Publicado</option><option value="draft">Borrador</option><option value="pending_review">En revisión</option></select></label>
+            <label>Fecha y hora<input name="eventDate" type="datetime-local" /></label>
+            <label>Lugar / Modalidad<input name="eventLocation" maxlength="200" placeholder="Auditorio CTIC - UNI / Virtual" /></label>
+            <label class="wide">Descripción<textarea name="eventDescription" rows="2" maxlength="4000" placeholder="Resumen del evento, ponentes o temática..."></textarea></label>
+          </div>
+          <div class="button-row">
+            <button type="submit" class="primary">Guardar evento</button>
+          </div>
+        </form>
+
+        <section class="panel stack compact" aria-labelledby="events-archive-subtitle">
+          <div class="section-heading">
+            <div>
+              <h3 id="events-archive-subtitle">Eventos registrados y archivo histórico</h3>
+              <p class="muted">Los eventos archivados conservan todos sus datos y pueden restaurarse en cualquier momento.</p>
+            </div>
+            <div class="archive-counters" id="cms-events-counters"></div>
+          </div>
+
+          <div class="filters">
+            <label>
+              Estado
+              <select id="cms-events-filter-status">
+                <option value="all">Todos los estados</option>
+                <option value="active">Activos (No archivados)</option>
+                <option value="archived">Solo archivados</option>
+                <option value="published">Publicados</option>
+                <option value="draft">Borradores</option>
+                <option value="pending_review">En revisión</option>
+              </select>
+            </label>
+            <label>
+              Área
+              <select id="cms-events-filter-area">
+                <option value="ALL">Todas las áreas</option>
+              </select>
+            </label>
+            <label>
+              Buscar evento
+              <input id="cms-events-search" type="search" placeholder="Título, lugar o descripción..." />
+            </label>
+          </div>
+
+          <div id="cms-events-list" class="app-list"></div>
+        </section>
+
+        <section class="panel stack compact history-panel" aria-labelledby="audit-events-subtitle">
+          <div class="section-heading">
+            <div>
+              <h3 id="audit-events-subtitle">Consulta de <code>recruitment_config_events</code></h3>
+              <p class="muted">Registro completo de cambios en configuración, perfiles por área, plantillas, directores y enlaces.</p>
+            </div>
+            <button type="button" id="refresh-audit-btn" class="secondary">Actualizar historial</button>
+          </div>
+
+          <div class="filters">
+            <label>
+              Tipo de evento
+              <select id="audit-filter-kind">
+                <option value="all">Todos los tipos</option>
+                <option value="configuration">Configuración general</option>
+                <option value="area_profile">Perfiles publicados</option>
+                <option value="area_profile_proposal">Propuestas de área</option>
+                <option value="area_evaluation">Cierres de evaluación</option>
+                <option value="templates">Plantillas de correo</option>
+                <option value="directors">Directores</option>
+                <option value="preview">Enlaces de prueba</option>
+              </select>
+            </label>
+            <label class="wide">
+              Buscar por actor o detalle
+              <input id="audit-search" type="search" placeholder="Correo, área o palabra clave..." />
+            </label>
+          </div>
+
+          <ol id="audit-events-list" class="history audit-events-list"></ol>
+        </section>
+      </section>
     </div>
     <noscript><p class="message">Activa JavaScript para acceder a la gestión de convocatoria.</p></noscript>
   </main>
@@ -298,7 +549,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   .recruitment-admin .secondary:hover:not(:disabled) { border-color: #71717a; background: #27272a; }
   .recruitment-admin .message { padding: 14px 17px; border-radius: 12px; border: 1px solid #3f3f46; border-left: 3px solid var(--admin-green); background: #18181b; color: #f4f4f5; font-size: 14px; line-height: 1.65; margin: 16px 0; overflow-wrap: anywhere; }
   .recruitment-admin .message.error { border-color: #7f1d1d; border-left-color: #f87171; background: #1c1214; color: #fecaca; }
-  .recruitment-admin .admin-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 6px; border: 1px solid var(--admin-border); border-radius: 14px; margin: 0 0 30px; background: #0c0c0e; }
+  .recruitment-admin .admin-nav { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; padding: 6px; border: 1px solid var(--admin-border); border-radius: 14px; margin: 0 0 30px; background: #0c0c0e; }
   .recruitment-admin .admin-nav button { min-width: 0; min-height: 46px; padding: 11px 10px; border-radius: 9px; color: var(--admin-muted); font-size: 14px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
   .recruitment-admin .admin-nav button:hover { background: #19191d; color: #fff; }
   .recruitment-admin .admin-nav button[aria-current="page"] { color: #fff; background: #27272a; box-shadow: inset 0 -2px 0 var(--admin-green); }
@@ -536,4 +787,54 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   .recruitment-admin button.decision-reject { background: #e11d48; color: white; border-color: #e11d48; }
   .recruitment-admin button.decision-advance { background: #0284c7; color: white; border-color: #0284c7; }
   .recruitment-admin button.decision-transfer:hover, .recruitment-admin button.decision-reject:hover, .recruitment-admin button.decision-advance:hover { filter: brightness(1.1); }
+  /* CMS-16: Estado, enlaces, etapas, perfiles por área e historial */
+  .recruitment-admin .call-status-overview { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 18px; border: 1px solid var(--admin-border); border-radius: 14px; background: #0d0d10; margin-bottom: 20px; }
+  .recruitment-admin .call-status-meta { display: grid; gap: 6px; min-width: 0; }
+  .recruitment-admin .call-status-meta .badge { justify-self: start; font-weight: 600; }
+  .recruitment-admin .links-preview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
+  .recruitment-admin .link-copy-card { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--admin-border); border-radius: 12px; background: #0d0d10; }
+  .recruitment-admin .link-copy-label { font-size: 13px; color: var(--admin-muted); font-weight: 500; }
+  .recruitment-admin .link-copy-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .recruitment-admin .link-copy-row input { flex: 1; font-size: 13px; color: #d4d4d8; }
+  .recruitment-admin .copy-link-btn, .recruitment-admin .link-open-btn { flex-shrink: 0; min-height: 42px; padding: 8px 14px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+  .recruitment-admin .stage-card { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--admin-border); border-radius: 14px; background: #0d0d10; }
+  .recruitment-admin .stage-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .recruitment-admin .stage-actions { margin-top: 16px; display: flex; justify-content: flex-start; }
+  .recruitment-admin .area-profile-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+  .recruitment-admin .area-profile-tab { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 8px 15px; border-radius: 999px; border: 1px solid var(--admin-border); background: #0d0d10; color: var(--admin-muted); font-size: 14px; font-weight: 500; }
+  .recruitment-admin .area-profile-tab:hover { border-color: #52525b; color: #fff; }
+  .recruitment-admin .area-profile-tab[aria-selected="true"] { background: #75d32d1f; border-color: var(--admin-green); color: #fff; font-weight: 600; }
+  .recruitment-admin .area-profile-tab .pending-dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 0 3px #f59e0b26; }
+  .recruitment-admin .area-profile-form-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--admin-border); }
+  .recruitment-admin .proposal-review-box { border-color: #f59e0b66; background: #1c160b; margin-bottom: 22px; display: grid; gap: 14px; }
+  .recruitment-admin .proposal-review-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .recruitment-admin .proposal-note { color: #fde68a; font-size: 14px; background: #451a0366; padding: 10px 14px; border-radius: 10px; border: 1px solid #b4530944; }
+  .recruitment-admin .proposal-preview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .recruitment-admin .proposal-preview-col { background: #0d0d10; border: 1px solid var(--admin-border); border-radius: 12px; padding: 14px; }
+  .recruitment-admin .proposal-preview-col h4 { font-size: 13px; color: var(--admin-green); margin-bottom: 8px; }
+  .recruitment-admin .proposal-preview-col ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; color: #e4e4e7; }
+  .recruitment-admin .profile-lists-grid { display: grid; gap: 18px; }
+  .recruitment-admin .profile-list-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--admin-border); border-radius: 14px; background: #0d0d10; }
+  .recruitment-admin .profile-list-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .recruitment-admin .profile-list-head h4 { font-size: 15px; font-weight: 600; color: #fff; }
+  .recruitment-admin .add-profile-item-btn { min-height: 36px; padding: 6px 14px; font-size: 13px; }
+  .recruitment-admin .profile-items-stack { display: grid; gap: 10px; }
+  .recruitment-admin .profile-item-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; }
+  .recruitment-admin .profile-item-row textarea { min-height: 64px; padding: 9px 12px; font-size: 14px; }
+  .recruitment-admin .history-panel { margin-top: 28px; }
+  .recruitment-admin .history-panel .section-heading { margin-bottom: 8px; }
+  .recruitment-admin .config-history-list { max-height: 460px; overflow-y: auto; padding-right: 4px; }
+  .recruitment-admin .history-entry { display: grid; gap: 4px; padding-block: 4px; }
+  .recruitment-admin .history-entry-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .recruitment-admin .history-summary { font-size: 14px; color: #e4e4e7; }
+  .recruitment-admin .archive-counters { display: flex; flex-wrap: wrap; gap: 8px; }
+  .recruitment-admin .archive-meta-box { margin-top: 8px; padding: 10px 12px; border-radius: 10px; border: 1px dashed #3f3f46; background: #09090b; font-size: 13px; color: var(--admin-muted); display: grid; gap: 4px; }
+  .recruitment-admin .audit-events-list { max-height: 540px; overflow-y: auto; padding-right: 4px; }
+  .recruitment-admin .audit-json-details { margin-top: 8px; }
+  .recruitment-admin .audit-json-details summary { cursor: pointer; font-size: 13px; color: var(--admin-green); }
+  .recruitment-admin .audit-json-pre { margin-top: 8px; padding: 12px; border-radius: 10px; background: #09090b; border: 1px solid var(--admin-border); font-size: 12px; color: #d4d4d8; overflow-x: auto; max-height: 240px; }
+  @media (max-width: 1023px) {
+    .recruitment-admin .admin-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .recruitment-admin .links-preview-grid, .recruitment-admin .proposal-preview-grid { grid-template-columns: 1fr; }
+  }
 </style>
