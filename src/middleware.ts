@@ -1,5 +1,5 @@
 import { defineMiddleware } from 'astro:middleware';
-import { verifyCmsSession } from './lib/cms/auth';
+import { verifyCmsSession, resolveSafeCmsRedirect } from './lib/cms/auth';
 import { cmsError } from './lib/cms/client';
 
 /**
@@ -38,9 +38,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (pathname.startsWith('/admin')) {
     const isLoginPage = pathname === '/admin/login';
 
-    // Redirigir al panel si ya está autenticado e intenta acceder al formulario de login
+    // Redirigir al dashboard del CMS si ya está autenticado e intenta acceder al login
     if (isLoginPage && sessionUser) {
-      return context.redirect('/admin');
+      const target = resolveSafeCmsRedirect(context.url.searchParams.get('redirect'));
+      return context.redirect(target);
     }
 
     // Proteger subrutas administrativas del CMS (ej. /admin/events, /admin/call, /admin/dashboard)
