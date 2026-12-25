@@ -1,16 +1,10 @@
 /**
  * Autenticación y resolución de sesión unificada del CMS Unicode.
- * Unifica `#187` (CMS-10: Supabase Auth + cookies HTTP-Only + `src/middleware.ts` + `locals.user`)
- * con la resolución de actor usada por los endpoints de dominio (`resolveCmsActor`).
- *
- * Prioridad de `resolveCmsActor(request, locals)`:
- * 1. `locals.user` inyectado por `src/middleware.ts` (#187) — evita releer cookies
- *    anteriores cuando el middleware acaba de refrescar la sesión.
- * 2. `locals.cmsActor` (retrocompatibilidad para pruebas unitarias previas).
- * 3. Fallback a token Bearer/cookie cuando la ruta se invoca sin middleware.
+ * Unifica `#187` (CMS-10: cliente Auth aislado por petición, redirección segura a `/admin/cms`,
+ * cookies HTTP-Only y `locals.user`) con la resolución de actor de dominio (`resolveCmsActor`).
  */
 import type { AstroCookies } from 'astro';
-import type { Session, SupabaseClient, User } from '@supabase/supabase-js';
+import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
 import {
   CMS_AREA_SCOPES,
   CMS_DB_ROLES,
@@ -21,7 +15,7 @@ import {
   type CmsSessionUser,
   type CmsUserPermissions,
 } from '../../types/cms';
-import { getCmsAnonClient, getCmsServiceClient } from './client';
+import { getCmsServiceClient } from './client';
 import { CmsError } from './errors';
 
 interface PermissionRow {
@@ -34,16 +28,79 @@ interface PermissionRow {
   updated_at?: string;
 }
 
-export interface VerifyCmsSessionDeps {
-  anonClient?: Pick<SupabaseClient, 'auth'>;
-  loadPermissions?: (userId: string) => Promise<CmsUserPermissions | null>;
-}
-
 /** Nombres estandarizados de las cookies HTTP-Only de Supabase Auth */
 export const CMS_AUTH_COOKIES = {
   ACCESS_TOKEN: 'sb-access-token',
   REFRESH_TOKEN: 'sb-refresh-token',
 } as const;
+
+/** Ruta por defecto del dashboard administrativo del CMS */
+export const CMS_DEFAULT_DASHBOARD_PATH = '/admin/cms';
+
+const CMS_ALLOWED_REDIRECT_PREFIXES = [
+  '/admin/cms',
+  '/admin/events',
+  '/admin/call',
+  '/admin/dashboard',
+] as const;
+
+/**
+ * Valida que el parámetro `redirect` apunte exclusivamente a una ruta interna del CMS.
+ * Evita redirecciones abiertas y evita redirigir al panel de postulaciones (`/admin`).
+ */
+export function resolveSafeCmsRedirect(rawRedirect?: string | null): string {
+  if (!rawRedirect || typeof rawRedirect !== 'string') {
+    return CMS_DEFAULT_DASHBOARD_PATH;
+  }
+
+  const trimmed = rawRedirect.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return CMS_DEFAULT_DASHBOARD_PATH;
+  }
+
+  const pathOnly = trimmed.split(/[?#]/)[0];
+  if (pathOnly === '/admin/login') {
+    return CMS_DEFAULT_DASHBOARD_PATH;
+  }
+
+  const isCmsRoute = CMS_ALLOWED_REDIRECT_PREFIXES.some(
+    (prefix) => pathOnly === prefix || pathOnly.startsWith(`${prefix}/`),
+  );
+
+  return isCmsRoute ? trimmed : CMS_DEFAULT_DASHBOARD_PATH;
+}
+
+/**
+ * Crea un cliente Supabase Auth aislado por petición (sin persistencia ni estado compartido).
+ * Si se provee `accessToken`, lo adjunta en la cabecera Authorization de esa instancia.
+ */
+export function createRequestAuthClient(accessToken?: string): SupabaseClient {
+  const url =
+    import.meta.env.PUBLIC_SUPABASE_URL ||
+    process.env.PUBLIC_SUPABASE_URL ||
+    'https://mock-project.supabase.co';
+  const anonKey =
+    import.meta.env.PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.PUBLIC_SUPABASE_ANON_KEY ||
+    'mock-anon-key';
+
+  return createClient(url, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+    ...(accessToken
+      ? {
+          global: {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
+          },
+        }
+      : {}),
+  });
+}
 
 /** Configuración de seguridad para cookies HTTP-Only de sesión */
 export function getAuthCookieOptions() {
@@ -198,7 +255,7 @@ export async function getCmsUserPermissions(userId: string): Promise<CmsUserPerm
 }
 
 /**
- * Autentica un usuario con email y contraseña mediante Supabase Auth.
+ * Autentica un usuario con email y contraseña mediante una instancia aislada de Supabase Auth.
  * Valida que exista y esté activo en `cms_user_permissions`.
  */
 export async function signInCmsUser(
@@ -210,9 +267,9 @@ export async function signInCmsUser(
   permissions: CmsUserPermissions;
 }> {
   const cleanEmail = email.trim().toLowerCase();
-  const anonClient = getCmsAnonClient();
+  const authClient = createRequestAuthClient();
 
-  const { data: authData, error: authError } = await anonClient.auth.signInWithPassword({
+  const { data: authData, error: authError } = await authClient.auth.signInWithPassword({
     email: cleanEmail,
     password,
   });
@@ -224,12 +281,16 @@ export async function signInCmsUser(
   const permissions = await getCmsUserPermissions(authData.user.id);
 
   if (!permissions) {
-    await anonClient.auth.signOut();
+    await getCmsServiceClient()
+      .auth.admin.signOut(authData.session.access_token, 'local')
+      .catch(() => {});
     throw new Error('No tienes permisos de acceso asignados al CMS.');
   }
 
   if (!permissions.isActive) {
-    await anonClient.auth.signOut();
+    await getCmsServiceClient()
+      .auth.admin.signOut(authData.session.access_token, 'local')
+      .catch(() => {});
     throw new Error('Tu cuenta se encuentra inactiva. Contacta con Presidencia o Administración.');
   }
 
@@ -240,14 +301,30 @@ export async function signInCmsUser(
   };
 }
 
+export interface SignOutCmsOptions {
+  revokeSession?: (accessToken: string) => Promise<void>;
+}
+
 /**
- * Cierra la sesión en Supabase y limpia las cookies HTTP-Only.
+ * Cierra únicamente la sesión correspondiente a las cookies de la petición actual
+ * sin afectar sesiones de otros usuarios ni compartir estado de Auth entre peticiones.
  */
-export async function signOutCmsUser(cookies: AstroCookies): Promise<void> {
+export async function signOutCmsUser(
+  cookies: AstroCookies,
+  options: SignOutCmsOptions = {},
+): Promise<void> {
   try {
     const accessToken = cookies.get(CMS_AUTH_COOKIES.ACCESS_TOKEN)?.value;
     if (accessToken) {
-      await getCmsAnonClient().auth.signOut();
+      if (options.revokeSession) {
+        await options.revokeSession(accessToken);
+      } else {
+        const { error } = await getCmsServiceClient().auth.admin.signOut(accessToken, 'local');
+        if (error) {
+          const isolatedClient = createRequestAuthClient(accessToken);
+          await isolatedClient.auth.signOut({ scope: 'local' });
+        }
+      }
     }
   } catch (err) {
     console.warn('[CMS Auth] Advertencia al cerrar sesión en Supabase:', err);
@@ -256,13 +333,18 @@ export async function signOutCmsUser(cookies: AstroCookies): Promise<void> {
   }
 }
 
+export interface VerifyCmsSessionOptions {
+  authClient?: Pick<SupabaseClient, 'auth'>;
+  loadPermissions?: (userId: string) => Promise<CmsUserPermissions | null>;
+}
+
 /**
- * Verifica la sesión activa del usuario a partir de las cookies HTTP-Only de Astro.
- * Gestiona automáticamente la revalidación con el refresh token si el access token expiró.
+ * Verifica la sesión activa del usuario a partir de las cookies HTTP-Only de Astro,
+ * usando una instancia aislada por petición.
  */
 export async function verifyCmsSession(
   cookies: AstroCookies,
-  deps?: VerifyCmsSessionDeps,
+  options: VerifyCmsSessionOptions = {},
 ): Promise<CmsSessionUser | null> {
   const accessToken = cookies.get(CMS_AUTH_COOKIES.ACCESS_TOKEN)?.value;
   const refreshToken = cookies.get(CMS_AUTH_COOKIES.REFRESH_TOKEN)?.value;
@@ -271,13 +353,13 @@ export async function verifyCmsSession(
     return null;
   }
 
-  const anonClient = deps?.anonClient ?? getCmsAnonClient();
-  const loadPermissions = deps?.loadPermissions ?? getCmsUserPermissions;
+  const authClient = options.authClient ?? createRequestAuthClient();
+  const loadPermissions = options.loadPermissions ?? getCmsUserPermissions;
   let user: User | null = null;
 
   // 1. Validar el token de acceso actual
   if (accessToken) {
-    const { data, error } = await anonClient.auth.getUser(accessToken);
+    const { data, error } = await authClient.auth.getUser(accessToken);
     if (!error && data?.user) {
       user = data.user;
     }
@@ -286,7 +368,7 @@ export async function verifyCmsSession(
   // 2. Si el token expiró o falló pero hay refresh token, intentar refrescar
   if (!user && refreshToken) {
     try {
-      const { data: refreshData, error: refreshError } = await anonClient.auth.refreshSession({
+      const { data: refreshData, error: refreshError } = await authClient.auth.refreshSession({
         refresh_token: refreshToken,
       });
 
@@ -401,7 +483,7 @@ export async function resolveCmsActor(
     return locals.cmsActor;
   }
 
-  // 3. Fallback cuando la ruta se invoca sin middleware previo
+  // 3. Fallback con cliente Auth aislado por petición cuando la ruta se invoca sin middleware previo
   const token = extractBearerOrCookieToken(request);
   if (!token) {
     throw new CmsError(
@@ -411,8 +493,8 @@ export async function resolveCmsActor(
     );
   }
 
-  const anonClient = getCmsAnonClient();
-  const { data: userData, error: authError } = await anonClient.auth.getUser(token);
+  const authClient = createRequestAuthClient(token);
+  const { data: userData, error: authError } = await authClient.auth.getUser(token);
   if (authError || !userData.user) {
     throw new CmsError(
       'unauthorized',

@@ -1294,7 +1294,7 @@ test('renewed session from CMS-10 middleware keeps Events POST and GET working e
 
   // Simula getUser fallando por token expirado y refreshSession renovando con éxito en middleware (#187)
   const renewedUser = await auth.verifyCmsSession(mockCookies, {
-    anonClient: {
+    authClient: {
       auth: {
         async getUser() {
           return { data: { user: null }, error: new Error('JWT expired') };
