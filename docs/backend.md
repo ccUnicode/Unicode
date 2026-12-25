@@ -56,3 +56,36 @@ La lógica de backend y rutas API se encuentra centralizada en la ruta `/src/pag
 
 Para conocer la estructura formal de los payloads JSON, parámetros de consulta y respuestas HTTP de estos endpoints, consulte:
 *   [Especificación de Endpoints (API)](endpoints.md)
+
+---
+
+## 6. Flujo Editorial Dual del CMS (Máquina de Estados y Bandeja de Revisión)
+
+El módulo CMS implementa una máquina de estados centralizada en `src/lib/cms/editorial-workflow.ts` (respaldada en PostgreSQL por triggers, políticas RLS y RPCs atómicas en `supabase/migrations/20261122_cms_core.sql`) para administrar el ciclo de vida editorial sin exponer borradores ni contenido pendiente en el sitio público.
+
+### 6.1 Capacidades por Rol (`cms_user_permissions`)
+
+| Rol | `area_scope` | Publicación Directa (1 paso) | Aprobar / Devolver Revisiones | Archivar / Restaurar | Eliminación Física (`DELETE`) | Estados Iniciales Permitidos |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `admin` | `'ALL'` | Sí (`draft` / directo a `published`) | Sí (todas las áreas) | Sí | Sí | `draft`, `pending_review`, `published`, `archived` |
+| `dcc` | `'ALL'` | Sí (`draft` / directo a `published`) | Sí (todas las áreas) | Sí | No (`403`) | `draft`, `pending_review`, `published`, `archived` |
+| `director` | `'<AREA>'` | Sí (solo en su área) | Sí (solo en su área) | Sí (solo su área) | No (`403`) | `draft`, `pending_review`, `published`, `archived` |
+| `delegate` | `'<AREA>'` | Sí (solo en su área; revisión opcional) | No (`403`, reservado a Director/DCC/Admin) | Sí (solo su área) | No (`403`) | `draft`, `pending_review`, `published`, `archived` |
+
+### 6.2 Matriz de Transiciones y Trazabilidad (`cms_audit_logs`)
+
+| Estado Origen | Estado Destino | Roles Autorizados | Acción en `cms_audit_logs` | Reglas y Efectos Colaterales |
+| :--- | :--- | :--- | :--- | :--- |
+| `draft` | `pending_review` | `delegate`, `director`, `dcc`, `admin` | `submit_review` | Opción voluntaria: pasa a la bandeja `/admin/cms/reviews` filtrada por `area_scope`. |
+| `draft` | `published` | `delegate` (su área), `director`, `dcc`, `admin` | `approve_publish` | Publicación en 1 paso: asigna `reviewed_by = actor.userId`, `published_at = now()` (si es nulo) y registra `actor_id`/`actor_email` en `cms_audit_logs`. |
+| `draft` | `archived` | `delegate` (su área), `director`, `dcc`, `admin` | `archive` | Oculta el borrador de las vistas activas. |
+| `pending_review` | `published` | `director`, `dcc`, `admin` | `approve_publish` | Aprobación en 1 clic desde `/api/cms/review-queue/:id/decision`: asigna `reviewed_by` y `published_at`. |
+| `pending_review` | `draft` | `director`, `dcc`, `admin` | `reject_to_draft` | **Exige `review_comment` obligatorio (mín. 5 caracteres)** guardado en `metadata.review_comment` y asigna `reviewed_by`. |
+| `pending_review` | `archived` | `director`, `dcc`, `admin` | `archive` | Retira el envío de la bandeja de revisión. |
+| `published` | `draft` | `delegate` (su área), `director`, `dcc`, `admin` | `reject_to_draft` | Despublica para edición (comentario opcional). |
+| `published` | `archived` | `delegate` (su área), `director`, `dcc`, `admin` | `archive` | Retira el registro de las vistas públicas manteniendo trazabilidad. |
+| `archived` | `draft` | `delegate` (su área), `director`, `dcc`, `admin` | `restore` | Restaura un registro archivado al flujo de edición. |
+| `archived` | `published` | `delegate` (su área), `director`, `dcc`, `admin` | `approve_publish` | Republicación directa; asigna `reviewed_by` y preserva/asigna `published_at`. |
+
+*Nota:* Todo cambio (publicación directa, edición, archivo o restauración) registra `actor_id` y `actor_email` en `cms_audit_logs`. Las transiciones `published -> pending_review` y `archived -> pending_review` están bloqueadas tanto en el motor TypeScript (`400 invalid_transition`) como en el trigger SQL `trg_cms_events_enforce_status_transition`.
+

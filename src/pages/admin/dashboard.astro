@@ -1,0 +1,170 @@
+---
+export const prerender = false;
+
+import Layout from '../../layouts/Layout.astro';
+import { verifyCmsSession } from '../../lib/cms/auth';
+import { buildCmsDashboardContext } from '../../lib/cms/dashboard';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+
+const user = Astro.locals.user ?? (await verifyCmsSession(Astro.cookies));
+
+if (!user) {
+  return Astro.redirect('/admin/login?redirect=%2Fadmin%2Fdashboard');
+}
+
+const dashboard = buildCmsDashboardContext(user);
+const cmsLinks = dashboard.links.filter((link) => link.group === 'cms');
+const recruitmentLinks = dashboard.links.filter((link) => link.group === 'recruitment');
+---
+
+<Layout title="Panel CMS · UNICODE" description="Panel administrativo de contenidos y accesos de UNICODE">
+  <main class="min-h-screen bg-black text-white px-4 py-10 sm:px-6 lg:px-8">
+    <div class="max-w-5xl mx-auto space-y-8">
+      <header class="bg-zinc-900/90 border border-zinc-800 rounded-3xl p-6 sm:p-8 flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+        <div class="space-y-2">
+          <p class="text-xs font-semibold uppercase tracking-widest text-unicode">UNICODE · Panel CMS</p>
+          <h1 class="text-3xl font-extrabold tracking-tight">
+            Bienvenido al <span class="text-unicode">Panel</span>
+          </h1>
+          <p class="text-sm text-zinc-400">
+            Sesión verificada para <span class="text-zinc-100 font-medium">{dashboard.user.email}</span>
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <a
+            href="/"
+            class="px-4 py-2.5 rounded-full border border-zinc-700 text-sm text-zinc-300 hover:border-unicode hover:text-unicode transition-colors"
+          >
+            Ver sitio público
+          </a>
+          <button
+            type="button"
+            id="cms-logout-btn"
+            class="px-5 py-2.5 rounded-full bg-zinc-800 hover:bg-red-500/20 border border-zinc-700 hover:border-red-500/40 text-sm font-semibold text-zinc-100 hover:text-red-300 transition-colors cursor-pointer disabled:opacity-60"
+          >
+            Cerrar sesión
+          </button>
+        </div>
+      </header>
+
+      <section aria-label="Resumen de sesión" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <article class="bg-zinc-900/80 border border-zinc-800 rounded-2xl p-5 space-y-1.5">
+          <p class="text-xs uppercase tracking-wider text-zinc-500 font-semibold">Rol editorial</p>
+          <p class="text-lg font-bold text-white">{dashboard.roleLabel}</p>
+          <p class="text-xs text-zinc-400">Nivel lógico: {dashboard.user.role}</p>
+        </article>
+
+        <article class="bg-zinc-900/80 border border-zinc-800 rounded-2xl p-5 space-y-1.5">
+          <p class="text-xs uppercase tracking-wider text-zinc-500 font-semibold">Alcance de área</p>
+          <p class="text-lg font-bold text-unicode">{dashboard.user.areaScope}</p>
+          <p class="text-xs text-zinc-400">{dashboard.areaLabel}</p>
+        </article>
+
+        <article class="bg-zinc-900/80 border border-zinc-800 rounded-2xl p-5 space-y-1.5">
+          <p class="text-xs uppercase tracking-wider text-zinc-500 font-semibold">Permiso de publicación</p>
+          <p class="text-lg font-bold text-white">{dashboard.user.canPublish ? 'Habilitado' : 'Restringido'}</p>
+          <p class="text-xs text-zinc-400">{dashboard.publishCapabilityLabel}</p>
+        </article>
+      </section>
+
+      <section aria-labelledby="cms-modules-title" class="space-y-4">
+        <div>
+          <h2 id="cms-modules-title" class="text-xl font-bold text-white">Servicios del CMS disponibles</h2>
+          <p class="text-sm text-zinc-400 mt-1">
+            Endpoints activos en esta rama para consultar tu sesión y operar el backend de Eventos.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {cmsLinks.map((link) => (
+            <a
+              href={link.href}
+              class="group bg-zinc-900/80 border border-zinc-800 hover:border-unicode/60 rounded-2xl p-6 transition-colors flex flex-col gap-3"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <h3 class="text-lg font-bold text-white group-hover:text-unicode transition-colors">
+                  {link.label}
+                </h3>
+                {link.badge && (
+                  <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-unicode/15 text-unicode border border-unicode/30">
+                    {link.badge}
+                  </span>
+                )}
+              </div>
+              <p class="text-sm text-zinc-400">{link.description}</p>
+              <span class="text-xs font-mono text-zinc-500 group-hover:text-zinc-300 transition-colors">
+                {link.href}
+              </span>
+            </a>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="recruitment-links-title" class="space-y-4">
+        <div>
+          <h2 id="recruitment-links-title" class="text-xl font-bold text-white">Postulaciones y Convocatoria</h2>
+          <p class="text-sm text-zinc-400 mt-1">
+            Estos paneles mantienen su autenticación independiente (código UNI o contraseña) y no se mezclan con la sesión del CMS.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {recruitmentLinks.map((link) => (
+            <a
+              href={link.href}
+              class="group bg-zinc-900/60 border border-zinc-800 hover:border-zinc-600 rounded-2xl p-6 transition-colors flex flex-col gap-3"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <h3 class="text-lg font-bold text-white group-hover:text-unicode transition-colors">
+                  {link.label}
+                </h3>
+                {link.badge && (
+                  <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700">
+                    {link.badge}
+                  </span>
+                )}
+              </div>
+              <p class="text-sm text-zinc-400">{link.description}</p>
+              <span class="text-xs font-mono text-zinc-500 group-hover:text-zinc-300 transition-colors">
+                {link.href}
+              </span>
+            </a>
+          ))}
+        </div>
+      </section>
+
+      <p id="cms-logout-error" class="hidden text-sm text-red-400 text-right"></p>
+    </div>
+  </main>
+
+  <script>
+    const logoutBtn = document.getElementById('cms-logout-btn') as HTMLButtonElement | null;
+    const logoutError = document.getElementById('cms-logout-error');
+
+    logoutBtn?.addEventListener('click', async () => {
+      if (logoutError) {
+        logoutError.textContent = '';
+        logoutError.classList.add('hidden');
+      }
+      logoutBtn.disabled = true;
+      logoutBtn.textContent = 'Cerrando sesión...';
+
+      try {
+        const response = await fetch('/api/cms/auth/logout', { method: 'POST' });
+        if (!response.ok) {
+          throw new Error('No se pudo cerrar la sesión.');
+        }
+        window.location.href = '/admin/login';
+      } catch {
+        if (logoutError) {
+          logoutError.textContent = 'Error al cerrar sesión. Intenta nuevamente.';
+          logoutError.classList.remove('hidden');
+        }
+        logoutBtn.disabled = false;
+        logoutBtn.textContent = 'Cerrar sesión';
+      }
+    });
+  </script>
+</Layout>

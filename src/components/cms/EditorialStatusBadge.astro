@@ -1,0 +1,47 @@
+---
+import type { CmsContentStatus } from '../../types/cms';
+
+interface Props {
+  status: CmsContentStatus;
+  size?: 'sm' | 'md';
+}
+
+const { status, size = 'md' } = Astro.props as Props;
+
+const STATUS_META: Record<
+  CmsContentStatus,
+  { label: string; containerClass: string; dotClass: string }
+> = {
+  draft: {
+    label: 'Borrador',
+    containerClass: 'bg-zinc-800/80 text-zinc-300 border-zinc-700',
+    dotClass: 'bg-zinc-400',
+  },
+  pending_review: {
+    label: 'Pendiente de revisión',
+    containerClass: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+    dotClass: 'bg-amber-400',
+  },
+  published: {
+    label: 'Publicado',
+    containerClass: 'bg-unicode/15 text-unicode border-unicode/30',
+    dotClass: 'bg-unicode',
+  },
+  archived: {
+    label: 'Archivado',
+    containerClass: 'bg-red-500/10 text-red-300 border-red-500/25',
+    dotClass: 'bg-red-400',
+  },
+};
+
+const meta = STATUS_META[status];
+const sizeClass = size === 'sm' ? 'text-[11px] px-2.5 py-0.5 gap-1.5' : 'text-xs px-3 py-1 gap-2';
+---
+
+<span
+  class={`inline-flex items-center rounded-full border font-medium tracking-wide ${sizeClass} ${meta.containerClass}`}
+  data-status={status}
+>
+  <span class={`w-1.5 h-1.5 rounded-full ${meta.dotClass}`} aria-hidden="true"></span>
+  <span>{meta.label}</span>
+</span>

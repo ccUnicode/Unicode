@@ -93,6 +93,8 @@ En la fase actual del desarrollo, la definición de la estructura física de la 
 4. **Ejecución**: Presione el botón **Run** para crear la tabla `applicants` con sus respectivas restricciones de validación y los índices de rendimiento optimizados.
 5. **Configuración RLS**: Asegúrese de ir a la sección **Database > Policies** en Supabase para habilitar las políticas de seguridad a nivel de fila (*Row Level Security*), configurando permisos exclusivos de `INSERT` para roles públicos y restringiendo lecturas a la capa del servidor.
 
+> **Módulo CMS Unicode (`cms_*`):** El esquema DDL ejecutable del CMS (Entregas 1 y 2) se encuentra versionado en [20261122_cms_core.sql](../supabase/migrations/20261122_cms_core.sql) y sus datos semilla exclusivos para desarrollo en [seed_cms_dev.sql](../supabase/seed_cms_dev.sql), sin alterar `applicants` ni las tablas `recruitment_*`.
+
 ---
 
 # Módulo CMS Unicode — Entrega 1 (Eventos y Convocatoria)
@@ -107,7 +109,7 @@ En el proyecto de Supabase en producción coexisten la tabla histórica de postu
 2. **Reutilización sin duplicación en Convocatoria:** No se crea una tabla paralela `call_settings`. La configuración pública y operativa de `/call` continúa persistida en el registro singleton `public.recruitment_config` (`settings jsonb`, `revision int4`, `updated_at timestamptz`), auditada en `public.recruitment_config_events`.
 3. **Ciclo de vida editorial en 4 estados (`cms_content_status`):**
    - `draft`: Borrador en edición (visible solo para el equipo autorizado del área y DCC/Admin).
-   - `pending_review`: Enviado por un Delegado de Área para revisión y aprobación.
+   - `pending_review`: Estado opcional de revisión previa antes de publicar.
    - `published`: Contenido aprobado y visible públicamente en el sitio web (`www.ccunicode.org`).
    - `archived`: Contenido retirado de la vista pública sin pérdida de historial ni auditoría.
 4. **Flujo editorial dual y control de permisos por rol y área (`area_scope`):**
@@ -116,8 +118,12 @@ En el proyecto de Supabase en producción coexisten la tabla histórica de postu
 | :--- | :--- | :--- | :--- |
 | **Administrador (`admin`)** | `'ALL'` | **1 paso** (publicación directa) | Crea, edita, publica, archiva y aprueba contenido en todas las áreas; gestiona permisos en `cms_user_permissions` y parámetros de `/call`. |
 | **DCC (`dcc`)** | `'ALL'` | **1 paso** (publicación directa) | Crea, edita, publica, archiva y aprueba eventos de todas las áreas y novedades institucionales; administra contenido público de `/call`. |
-| **Director de Área (`director`)** | `'<AREA>'` (`ID`, `ACD`, `GTH`, `RRPP`, `DCC`, `LGE`, `FIN`) | **1 paso** + **Aprobador** | Crea, edita, publica y archiva directamente dentro de su área; aprueba (`pending_review` → `published`) o devuelve a borrador (`pending_review` → `draft`) los envíos de su delegado. |
-| **Delegado de Área (`delegate`)** | `'<AREA>'` (`ID`, `ACD`, `GTH`, `RRPP`, `DCC`, `LGE`, `FIN`) | **2 pasos** (requiere aprobación) | Crea borradores (`draft`) dentro de su área y los envía a revisión (`pending_review`). No puede transicionar directamente a `published` ni `archived`. |
+| **Director de Área (`director`)** | `'<AREA>'` (`ID`, `ACD`, `GTH`, `RRPP`, `DCC`, `LGE`, `FIN`) | **1 paso** + **Aprobador** | Crea, edita, publica y archiva directamente dentro de su área; aprueba (`pending_review` → `published`) o devuelve a borrador (`pending_review` → `draft`) los envíos opcionales a revisión de su delegado. |
+| **Delegado de Área (`delegate`)** | `'<AREA>'` (`ID`, `ACD`, `GTH`, `RRPP`, `DCC`, `LGE`, `FIN`) | **1 paso** (o `pending_review` opcional) | Una vez designado por un Director, crea, edita, publica (`published`) y archiva directamente dentro de su propio `area_scope`, o envía opcionalmente a `pending_review`. Todo cambio registra quién publicó en `cms_audit_logs`. Sigue bloqueado para otras áreas y para `DELETE` (solo `admin`). |
+
+> **Alcance del acuerdo de Dirección y cobertura de auditoría:**
+> - **Módulos y acciones habilitadas para `delegate` (por área):** publicación directa, edición, archivo y restauración (además de `pending_review` opcional) en `cms_events` (su `area_scope`), `cms_projects` (su `area_scope`), `cms_alliances` (solo `area_scope = 'RRPP'`) y `cms_board_members` (su `area_scope` y solo `member_type IN ('director', 'lead')`). `cms_news`, `cms_metrics` y `member_type = 'president'` siguen exclusivos de `admin`/`dcc`, y `DELETE` sigue exclusivo de `admin`.
+> - **Auditoría en la misma operación (`cms_audit_logs`):** todas las tablas editoriales (`cms_events`, `cms_projects`, `cms_news`, `cms_alliances`, `cms_metrics`, `cms_board_members`) cuentan con trigger `AFTER INSERT OR UPDATE OR DELETE` en `20261122_cms_core.sql` que registra automáticamente el actor real (`actor_id`, `actor_email`) y la transición en `cms_audit_logs` dentro de la misma transacción; `cms_events` dispone además de las 4 RPCs atómicas (`cms_event_create`, `cms_event_update`, `cms_event_transition_status`, `cms_event_delete`).
 
 ---
 
@@ -228,10 +234,10 @@ erDiagram
 
 | Valor | Significado | Visibilidad Pública | Transiciones Permitidas |
 | :--- | :--- | :--- | :--- |
-| `'draft'` | Borrador inicial o devuelto tras revisión. | No | → `'pending_review'` (Delegado) / → `'published'` (Director, DCC, Admin) / → `'archived'` (Director, DCC, Admin). |
-| `'pending_review'` | Enviado por un Delegado esperando aprobación de su Director o DCC. | No | → `'published'` (Aprobado) / → `'draft'` (Observado o devuelto) / → `'archived'`. |
+| `'draft'` | Borrador inicial o devuelto tras revisión. | No | → `'pending_review'` (opcional) / → `'published'` (Delegado en su área, Director en su área, DCC, Admin) / → `'archived'` (Delegado en su área, Director en su área, DCC, Admin). |
+| `'pending_review'` | Enviado opcionalmente a revisión antes de publicar. | No | → `'published'` (Aprobado por Director, DCC o Admin) / → `'draft'` (Devuelto con motivo por Director, DCC o Admin) / → `'archived'` (Director, DCC o Admin). Bloqueado para cambios de estado por `delegate` en triggers y RPCs (`20261125_cms_pending_review_delegate_guard.sql`). |
 | `'published'` | Contenido oficial visible en `/`, `/events` y endpoints públicos. | Sí | → `'draft'` (Despublicar para edición) / → `'archived'` (Retirar del sitio). |
-| `'archived'` | Evento histórico oculto del sitio público conservado para auditoría. | No | → `'draft'` (Restaurar) / → `'published'` (Republicar por Director, DCC o Admin). |
+| `'archived'` | Evento histórico oculto del sitio público conservado para auditoría. | No | → `'draft'` (Restaurar) / → `'published'` (Republicar por Delegado en su área, Director en su área, DCC o Admin). |
 
 ### 8.2 Tabla `public.cms_events`
 
@@ -819,6 +825,23 @@ $$;
 REVOKE ALL ON FUNCTION public.cms_current_permission() FROM public;
 GRANT EXECUTE ON FUNCTION public.cms_current_permission() TO authenticated, service_role;
 
+CREATE OR REPLACE FUNCTION public.cms_current_actor()
+RETURNS TABLE (user_id uuid, email text, role varchar, area_scope varchar)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT p.user_id, p.email, p.role, p.area_scope
+    FROM public.cms_user_permissions p
+    WHERE p.user_id = auth.uid()
+      AND p.is_active = true
+    LIMIT 1;
+$$;
+
+REVOKE ALL ON FUNCTION public.cms_current_actor() FROM public;
+GRANT EXECUTE ON FUNCTION public.cms_current_actor() TO authenticated, service_role;
+
 -- 8. Seguridad a Nivel de Fila (RLS obligatorio)
 ALTER TABLE public.cms_user_permissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cms_events ENABLE ROW LEVEL SECURITY;
@@ -885,18 +908,8 @@ CREATE POLICY "Creacion de eventos segun flujo dual y area"
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
-            WHERE (
-                -- Admin y DCC (ALL): publicación directa en cualquier área
-                cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL'
-            ) OR (
-                -- Director: publicación directa dentro de su propia área
-                cp.role = 'director' AND cp.area_scope = cms_events.area_scope
-            ) OR (
-                -- Delegado: solo borradores o envío a revisión dentro de su área
-                cp.role = 'delegate'
-                AND cp.area_scope = cms_events.area_scope
-                AND cms_events.status IN ('draft', 'pending_review')
-            )
+            WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_events.area_scope)
         )
     );
 
@@ -909,24 +922,14 @@ CREATE POLICY "Actualizacion de eventos segun flujo dual y area"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_events.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_events.area_scope
-                   AND cms_events.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_events.area_scope)
         )
     )
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_events.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_events.area_scope
-                   AND cms_events.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_events.area_scope)
         )
     );
 
@@ -962,10 +965,12 @@ CREATE POLICY "Insercion de auditoria CMS para personal activo"
     FOR INSERT
     TO authenticated
     WITH CHECK (
-        EXISTS (
-            SELECT 1 FROM public.cms_current_permission() cp
-            WHERE cp.area_scope = 'ALL'
-               OR cp.area_scope = cms_audit_logs.area_scope
+        cms_audit_logs.entity_type <> 'cms_events'
+        AND EXISTS (
+            SELECT 1 FROM public.cms_current_actor() ca
+            WHERE cms_audit_logs.actor_id = ca.user_id
+              AND lower(cms_audit_logs.actor_email) = ca.email
+              AND (ca.area_scope = 'ALL' OR ca.area_scope = cms_audit_logs.area_scope)
         )
     );
 ```
@@ -1153,11 +1158,11 @@ erDiagram
 
 | Tabla | `admin` (`ALL`) | `dcc` (`ALL`) | `director` (`<AREA>`) | `delegate` (`<AREA>`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **`cms_projects`** | 1 paso en todas las áreas | 1 paso en todas las áreas | 1 paso + aprobador en su `area_scope` | 2 pasos (`draft` ↔ `pending_review`) en su `area_scope` |
+| **`cms_projects`** | 1 paso en todas las áreas | 1 paso en todas las áreas | 1 paso + aprobador en su `area_scope` | 1 paso (o `pending_review` opcional) en su `area_scope` |
 | **`cms_news`** | 1 paso | 1 paso | Solo lectura pública | Solo lectura pública |
-| **`cms_alliances`** | 1 paso | 1 paso | 1 paso + aprobador solo si `area_scope = 'RRPP'` | 2 pasos (`draft` ↔ `pending_review`) solo si `area_scope = 'RRPP'` |
+| **`cms_alliances`** | 1 paso | 1 paso | 1 paso + aprobador solo si `area_scope = 'RRPP'` | 1 paso (o `pending_review` opcional) solo si `area_scope = 'RRPP'` |
 | **`cms_metrics`** | 1 paso | 1 paso | Solo lectura pública | Solo lectura pública |
-| **`cms_board_members`** | 1 paso (`president`, `director`, `lead`) | 1 paso (`president`, `director`, `lead`) | 1 paso + aprobador en su `area_scope` solo para `member_type IN ('director', 'lead')` | Solo lectura pública |
+| **`cms_board_members`** | 1 paso (`president`, `director`, `lead`) | 1 paso (`president`, `director`, `lead`) | 1 paso + aprobador en su `area_scope` solo para `member_type IN ('director', 'lead')` | 1 paso (o `pending_review` opcional) en su `area_scope` solo para `member_type IN ('director', 'lead')` |
 
 ### 12.2 Tabla `public.cms_projects`
 
@@ -1205,8 +1210,8 @@ Permite a **Admin** y **DCC** curar manualmente las tarjetas del carrusel **Nove
 | `cta_url` | `text` | `NULL` | URL de destino del botón (`NewsCard.href`). Hereda `external_url` o usa `'/events'` / `'/projects'` como respaldo. |
 | `cta_label` | `varchar(60)` | `NOT NULL DEFAULT 'Ver detalles'` | Etiqueta del botón en `news-card.astro`. |
 | `source_type` | `varchar(20)` | `NOT NULL DEFAULT 'custom'`, `CHECK (source_type IN ('custom', 'event', 'project'))` | Origen de la novedad. |
-| `event_id` | `uuid` | `NULL`, FK → `public.cms_events(id) ON DELETE SET NULL` | Referencia opcional al evento destacado. |
-| `project_id` | `uuid` | `NULL`, FK → `public.cms_projects(id) ON DELETE SET NULL` | Referencia opcional al proyecto destacado. |
+| `event_id` | `uuid` | `NULL`, FK → `public.cms_events(id) ON DELETE CASCADE` | Referencia opcional al evento destacado. |
+| `project_id` | `uuid` | `NULL`, FK → `public.cms_projects(id) ON DELETE CASCADE` | Referencia opcional al proyecto destacado. |
 | `display_order` | `integer` | `NOT NULL DEFAULT 0` | Posición ascendente en el carrusel del Home. |
 | `is_active` | `boolean` | `NOT NULL DEFAULT true` | Habilita o pausa la aparición de la novedad sin archivarla. |
 | `status` | `cms_content_status` | `NOT NULL DEFAULT 'draft'` | Estado del ciclo de vida editorial. |
@@ -1395,8 +1400,8 @@ CREATE TABLE IF NOT EXISTS public.cms_news (
     cta_label     varchar(60)               NOT NULL DEFAULT 'Ver detalles',
     source_type   varchar(20)               NOT NULL DEFAULT 'custom'
                                             CHECK (source_type IN ('custom', 'event', 'project')),
-    event_id      uuid                      NULL REFERENCES public.cms_events(id) ON DELETE SET NULL,
-    project_id    uuid                      NULL REFERENCES public.cms_projects(id) ON DELETE SET NULL,
+    event_id      uuid                      NULL REFERENCES public.cms_events(id) ON DELETE CASCADE,
+    project_id    uuid                      NULL REFERENCES public.cms_projects(id) ON DELETE CASCADE,
     display_order integer                   NOT NULL DEFAULT 0,
     is_active     boolean                   NOT NULL DEFAULT true,
     status        public.cms_content_status NOT NULL DEFAULT 'draft',
@@ -1585,8 +1590,8 @@ ALTER TABLE public.cms_alliances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cms_metrics ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cms_board_members ENABLE ROW LEVEL SECURITY;
 
--- Proteger la columna `email` de `cms_board_members` frente a consultas REST directas con anon key
-REVOKE ALL ON TABLE public.cms_board_members FROM public, anon;
+-- Proteger la columna `email` de `cms_board_members` frente a consultas REST directas con anon y authenticated
+REVOKE ALL ON TABLE public.cms_board_members FROM public, anon, authenticated;
 GRANT SELECT (
     id,
     full_name,
@@ -1602,7 +1607,8 @@ GRANT SELECT (
     published_at,
     created_at,
     updated_at
-) ON public.cms_board_members TO anon;
+) ON public.cms_board_members TO anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON TABLE public.cms_board_members TO authenticated;
 
 -- 8.1 Políticas para `cms_projects` (flujo editorial dual por área)
 DROP POLICY IF EXISTS "Lectura publica de proyectos publicados" ON public.cms_projects;
@@ -1634,12 +1640,7 @@ CREATE POLICY "Creacion de proyectos segun flujo dual y area"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_projects.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_projects.area_scope
-                   AND cms_projects.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_projects.area_scope)
         )
     );
 
@@ -1652,24 +1653,14 @@ CREATE POLICY "Actualizacion de proyectos segun flujo dual y area"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_projects.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_projects.area_scope
-                   AND cms_projects.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_projects.area_scope)
         )
     )
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_projects.area_scope)
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = cms_projects.area_scope
-                   AND cms_projects.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_projects.area_scope)
         )
     );
 
@@ -1741,12 +1732,7 @@ CREATE POLICY "Creacion de alianzas para Admin, DCC y RRPP"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = 'RRPP')
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = 'RRPP'
-                   AND cms_alliances.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = 'RRPP')
         )
     );
 
@@ -1759,24 +1745,14 @@ CREATE POLICY "Actualizacion de alianzas para Admin, DCC y RRPP"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = 'RRPP')
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = 'RRPP'
-                   AND cms_alliances.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = 'RRPP')
         )
     )
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = 'RRPP')
-               OR (
-                   cp.role = 'delegate'
-                   AND cp.area_scope = 'RRPP'
-                   AND cms_alliances.status IN ('draft', 'pending_review')
-               )
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = 'RRPP')
         )
     );
 
@@ -1835,7 +1811,7 @@ CREATE POLICY "Lectura editorial de directiva segun ambito"
         EXISTS (
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
-               OR (cp.role = 'director' AND cp.area_scope = cms_board_members.area_scope)
+               OR (cp.role IN ('director', 'delegate') AND cp.area_scope = cms_board_members.area_scope)
         )
     );
 
@@ -1849,7 +1825,7 @@ CREATE POLICY "Creacion de directiva para Admin, DCC y Directores"
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
                OR (
-                   cp.role = 'director'
+                   cp.role IN ('director', 'delegate')
                    AND cp.area_scope = cms_board_members.area_scope
                    AND cms_board_members.member_type IN ('director', 'lead')
                )
@@ -1866,7 +1842,7 @@ CREATE POLICY "Actualizacion de directiva para Admin, DCC y Directores"
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
                OR (
-                   cp.role = 'director'
+                   cp.role IN ('director', 'delegate')
                    AND cp.area_scope = cms_board_members.area_scope
                    AND cms_board_members.member_type IN ('director', 'lead')
                )
@@ -1877,7 +1853,7 @@ CREATE POLICY "Actualizacion de directiva para Admin, DCC y Directores"
             SELECT 1 FROM public.cms_current_permission() cp
             WHERE (cp.role IN ('admin', 'dcc') AND cp.area_scope = 'ALL')
                OR (
-                   cp.role = 'director'
+                   cp.role IN ('director', 'delegate')
                    AND cp.area_scope = cms_board_members.area_scope
                    AND cms_board_members.member_type IN ('director', 'lead')
                )
@@ -2053,5 +2029,18 @@ GRANT SELECT ON
     public.cms_public_board_members
 TO anon, authenticated, service_role;
 ```
+
+### Ejecución en Supabase (SQL Editor) y Semilla de Desarrollo
+
+La migración consolidada ejecutable correspondiente a las Secciones 10 y 14 se encuentra versionada en el repositorio:
+
+- **Migración principal:** [20261122_cms_core.sql](../supabase/migrations/20261122_cms_core.sql)
+- **Datos semilla de desarrollo:** [seed_cms_dev.sql](../supabase/seed_cms_dev.sql) *(ubicado fuera de `supabase/migrations/` para no afectar producción)*
+
+#### Pasos para aplicar en Supabase:
+1. **Aplicar la migración base (`cms_*`):** Abrir **Supabase Dashboard → SQL Editor → New Query**, copiar el contenido íntegro de [20261122_cms_core.sql](../supabase/migrations/20261122_cms_core.sql) y presionar **Run**. El script es idempotente y no modifica `applicants` ni `recruitment_*`.
+2. **Verificar tablas, triggers y vistas:** Confirmar en **Table Editor** la creación de las 8 tablas `cms_*` y en **Database → Views** las 6 vistas `cms_public_*` con `security_invoker = true`.
+3. **Poblar datos semilla (solo Desarrollo/Staging):** Ejecutar [seed_cms_dev.sql](../supabase/seed_cms_dev.sql) en el **SQL Editor** para cargar 2 eventos de prueba (`published` y `draft`), 1 proyecto de prueba (`area_scope = 'ID'`) y las 4 métricas iniciales del Home.
+4. **Asignar permisos en `cms_user_permissions`:** Crear los usuarios de prueba (`admin`, `dcc`, `director`, `delegate`) en **Authentication → Users**, consultar sus UUID en `auth.users` y ejecutar el bloque `INSERT INTO public.cms_user_permissions ... ON CONFLICT (user_id) DO NOTHING;` incluido al final de [seed_cms_dev.sql](../supabase/seed_cms_dev.sql).
 
 
