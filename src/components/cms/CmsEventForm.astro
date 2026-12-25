@@ -1,0 +1,338 @@
+---
+import { CMS_EVENT_CATEGORY_OPTIONS } from '../../lib/cms/events-ui';
+import { CMS_AREA_LABELS, isGlobalScopeUser } from '../../lib/cms/navigation';
+import { CMS_AREA_IDS, type CmsSessionUser } from '../../types/cms';
+import CmsButton from './CmsButton.astro';
+import CmsCard from './CmsCard.astro';
+import CmsInput from './CmsInput.astro';
+import CmsLoadingSkeleton from './CmsLoadingSkeleton.astro';
+import CmsModal from './CmsModal.astro';
+import CmsSelect from './CmsSelect.astro';
+import CmsStatusBadge from './CmsStatusBadge.astro';
+
+interface Props {
+  mode: 'create' | 'edit';
+  user: CmsSessionUser;
+  eventId?: string;
+}
+
+const { mode, user, eventId = '' } = Astro.props;
+const isGlobal = isGlobalScopeUser(user);
+
+const areaOptions = isGlobal
+  ? [
+      { value: 'ALL', label: CMS_AREA_LABELS.ALL },
+      ...CMS_AREA_IDS.map((id) => ({ value: id, label: CMS_AREA_LABELS[id] })),
+    ]
+  : [{ value: user.areaScope, label: CMS_AREA_LABELS[user.areaScope] ?? user.areaScope }];
+
+const categoryOptions = CMS_EVENT_CATEGORY_OPTIONS.map((item) => ({
+  value: item.value,
+  label: item.label,
+}));
+---
+
+<div
+  id="cms-event-form-root"
+  data-mode={mode}
+  data-event-id={eventId}
+  data-can-publish={String(user.canPublish)}
+  data-user-area={user.areaScope}
+  class="space-y-6"
+>
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <a
+      href="/admin/events"
+      class="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-zinc-400 hover:text-unicode transition-colors"
+    >
+      <span aria-hidden="true">&lt;-</span>
+      <span>Volver al listado de Eventos</span>
+    </a>
+
+    <div id="event-status-header" class="flex items-center gap-2.5">
+      <span class="text-xs text-zinc-500 uppercase tracking-wider font-semibold">Estado:</span>
+      <span id="event-status-badge-container">
+        <CmsStatusBadge status="draft" />
+      </span>
+    </div>
+  </div>
+
+  <div id="event-form-loading" class={mode === 'edit' ? '' : 'hidden'}>
+    <CmsLoadingSkeleton variant="cards" count={3} />
+  </div>
+
+  <div
+    id="event-form-alert"
+    role="alert"
+    class="hidden rounded-2xl border p-4 text-sm flex items-start justify-between gap-3"
+  >
+    <span id="event-form-alert-text"></span>
+    <button
+      type="button"
+      id="event-form-alert-close"
+      aria-label="Cerrar aviso"
+      class="text-xs font-bold opacity-70 hover:opacity-100 cursor-pointer"
+    >
+      x
+    </button>
+  </div>
+
+  <form id="cms-event-form" class={`grid grid-cols-1 lg:grid-cols-12 gap-6 ${mode === 'edit' ? 'hidden' : ''}`} novalidate>
+    <div class="lg:col-span-8 space-y-6">
+      <CmsCard title="1. Información Básica" subtitle="Título, identificador URL y contenido descriptivo del evento">
+        <div class="space-y-4">
+          <CmsInput
+            id="event-title"
+            name="title"
+            label="Título del Evento"
+            placeholder="Ej. Frontiers of AI Summit 2026"
+            required
+          />
+
+          <CmsInput
+            id="event-slug"
+            name="slug"
+            label="Slug (URL amigable)"
+            placeholder="frontiers-of-ai-summit-2026"
+            hint="Se genera automáticamente desde el título; usa solo minúsculas, números y guiones."
+            required
+          />
+
+          <CmsInput
+            id="event-summary"
+            name="summary"
+            label="Resumen corto / Topic"
+            placeholder="Breve extracto visible en tarjetas y Novedades (máx. 500 caracteres)"
+          />
+
+          <div class="flex flex-col gap-1.5 w-full">
+            <label for="event-description" class="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              Descripción General <span class="text-unicode ml-0.5" aria-hidden="true">*</span>
+            </label>
+            <textarea
+              id="event-description"
+              name="description"
+              rows={6}
+              required
+              placeholder="Describe los objetivos, agenda y público objetivo del evento..."
+              class="w-full bg-[#111111] border border-zinc-800 focus:border-unicode focus:ring-1 focus:ring-unicode rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-600 focus:outline-none transition-all resize-y"
+            ></textarea>
+          </div>
+        </div>
+      </CmsCard>
+
+      <CmsCard title="2. Fecha, Horario y Ubicación" subtitle="Datos temporales y sede física o enlace virtual">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <CmsInput id="event-date" name="event_date" label="Fecha de Inicio" type="date" required />
+          <CmsInput id="event-end-date" name="end_date" label="Fecha de Fin (Opcional)" type="date" />
+          <CmsInput
+            id="event-display-date"
+            name="display_date"
+            label="Fecha Legible (Opcional)"
+            placeholder="Ej. 15 Dic 2026"
+          />
+          <CmsInput
+            id="event-time-range"
+            name="time_range"
+            label="Horario"
+            placeholder="Ej. 09:30 AM - 01:00 PM"
+          />
+        </div>
+        <div class="mt-4">
+          <CmsInput
+            id="event-location"
+            name="location"
+            label="Lugar o Plataforma"
+            placeholder="Ej. Auditorio FIIS UNI / Transmisión YouTube"
+            required
+          />
+        </div>
+      </CmsCard>
+
+      <CmsCard title="3. Ponente, Destacados y Enlace" subtitle="Información complementaria para la ficha del evento">
+        <div class="space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <CmsInput
+              id="event-speaker"
+              name="speaker"
+              label="Ponente Principal (Opcional)"
+              placeholder="Ej. Dra. Ana Pérez - AI Lead"
+            />
+            <CmsInput
+              id="event-attendees"
+              name="attendees_count"
+              label="Asistentes Estimados / Registrados"
+              type="number"
+              value="0"
+            />
+          </div>
+
+          <CmsInput
+            id="event-external-url"
+            name="external_url"
+            label="Enlace de Inscripción o Detalles (Opcional)"
+            type="url"
+            placeholder="https://lu.ma/unicode-evento"
+          />
+
+          <div class="flex flex-col gap-1.5 w-full">
+            <label for="event-highlights" class="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              Puntos Clave / Highlights (separados por coma o salto de línea)
+            </label>
+            <textarea
+              id="event-highlights"
+              name="highlights"
+              rows={3}
+              placeholder="Certificado gratuito, Networking, Talleres prácticos"
+              class="w-full bg-[#111111] border border-zinc-800 focus:border-unicode focus:ring-1 focus:ring-unicode rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-600 focus:outline-none transition-all resize-y"
+            ></textarea>
+          </div>
+        </div>
+      </CmsCard>
+    </div>
+
+    <aside class="lg:col-span-4 space-y-6">
+      <CmsCard title="Publicación y Alcance" subtitle={user.canPublish ? 'Flujo de 1 Paso habilitado' : 'Flujo de 2 Pasos (Revisión)'}>
+        <div class="space-y-4">
+          <CmsSelect
+            id="event-area-scope"
+            name="area_scope"
+            label="Área Responsable"
+            options={areaOptions}
+            value={user.areaScope}
+            disabled={!isGlobal}
+            required
+          />
+
+          <CmsSelect
+            id="event-category"
+            name="category"
+            label="Categoría"
+            options={categoryOptions}
+            value="Workshop"
+            required
+          />
+
+          <label class="flex items-center justify-between gap-3 p-3 rounded-xl border border-zinc-800 bg-[#111111] cursor-pointer">
+            <div>
+              <span class="block text-sm font-semibold text-white">Destacar en Home</span>
+              <span class="block text-xs text-zinc-400">Priorizar en carrusel principal</span>
+            </div>
+            <input
+              id="event-featured"
+              name="is_featured"
+              type="checkbox"
+              class="w-4 h-4 accent-[#75D32D] rounded cursor-pointer"
+            />
+          </label>
+        </div>
+
+        <div class="mt-6 pt-5 border-t border-zinc-800/80 space-y-2.5">
+          {
+            user.canPublish ? (
+              <CmsButton id="btn-publish-direct" type="button" variant="primary" fullWidth>
+                Publicar Directamente
+              </CmsButton>
+            ) : (
+              <CmsButton id="btn-submit-review" type="button" variant="review" fullWidth>
+                Enviar a Revisión
+              </CmsButton>
+            )
+          }
+
+          <CmsButton id="btn-save-draft" type="button" variant="secondary" fullWidth>
+            Guardar Borrador
+          </CmsButton>
+
+          {
+            mode === 'edit' && user.canPublish && (
+              <div id="approver-extra-actions" class="pt-2 grid grid-cols-2 gap-2">
+                <CmsButton id="btn-return-draft" type="button" variant="ghost" size="sm">
+                  Devolver a Borrador
+                </CmsButton>
+                <CmsButton id="btn-archive-event" type="button" variant="danger" size="sm">
+                  Archivar
+                </CmsButton>
+              </div>
+            )
+          }
+        </div>
+      </CmsCard>
+
+      <CmsCard title="Banner del Evento" subtitle="Bucket events-media (WebP o PNG, máx. 5 MB)">
+        <div class="space-y-4">
+          <div class="aspect-video w-full rounded-xl overflow-hidden border border-zinc-800 bg-[#111111] flex items-center justify-center relative">
+            <img
+              id="event-thumbnail-preview"
+              src=""
+              alt="Previsualización del banner del evento"
+              class="w-full h-full object-cover hidden"
+            />
+            <div id="event-thumbnail-placeholder" class="text-center px-4 py-6">
+              <p class="text-xs font-semibold text-zinc-400">Sin imagen seleccionada</p>
+              <p class="text-[11px] text-zinc-600 mt-1">Sube un archivo o ingresa una URL válida</p>
+            </div>
+          </div>
+
+          <div>
+            <label
+              for="event-thumbnail-file"
+              class="flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-xl border border-dashed border-zinc-700 hover:border-unicode text-xs font-semibold text-zinc-300 hover:text-unicode bg-[#111111] transition-colors cursor-pointer"
+            >
+              <span>Subir imagen a Storage (WebP / PNG)</span>
+            </label>
+            <input
+              id="event-thumbnail-file"
+              type="file"
+              accept="image/webp,image/png"
+              class="sr-only"
+            />
+            <p id="event-upload-status" class="text-xs text-zinc-500 mt-1.5 hidden"></p>
+          </div>
+
+          <CmsInput
+            id="event-thumbnail-url"
+            name="thumbnail_url"
+            label="URL de Miniatura"
+            type="url"
+            placeholder="https://.../events-media/banner.webp"
+            required
+          />
+        </div>
+      </CmsCard>
+    </aside>
+  </form>
+
+  <CmsModal
+    id="event-reject-modal"
+    title="Devolver evento a Borrador"
+    description="Indica brevemente qué ajustes necesita el delegado antes de publicar."
+  >
+    <div class="space-y-3">
+      <label for="event-review-comment" class="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+        Comentario de revisión (Opcional)
+      </label>
+      <textarea
+        id="event-review-comment"
+        rows={3}
+        placeholder="Ej. Actualizar el banner a formato 16:9 y confirmar horario."
+        class="w-full bg-[#111111] border border-zinc-800 focus:border-unicode focus:ring-1 focus:ring-unicode rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-600 focus:outline-none"
+      ></textarea>
+    </div>
+    <Fragment slot="footer">
+      <CmsButton type="button" variant="secondary" size="sm" data-cms-modal-close>
+        Cancelar
+      </CmsButton>
+      <CmsButton id="confirm-return-draft-btn" type="button" variant="review" size="sm">
+        Confirmar devolución
+      </CmsButton>
+    </Fragment>
+  </CmsModal>
+</div>
+
+<script>
+  import { initCmsEventForm } from '../../scripts/cms-event-form';
+
+  initCmsEventForm();
+  document.addEventListener('astro:page-load', initCmsEventForm);
+</script>
