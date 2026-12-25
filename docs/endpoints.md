@@ -155,3 +155,324 @@ Retorna la lista de postulantes registrados con opciones de filtrado y ordenamie
       "error": "No autorizado. Inicia sesión nuevamente."
     }
     ```
+
+---
+
+## 5. Arquitectura de Clientes Supabase en Astro SSR
+
+Para garantizar seguridad absoluta, rendimiento y trazabilidad en las operaciones del CMS, la plataforma implementa una separación estricta entre clientes de Supabase según el contexto de ejecución:
+
+| Cliente | Credencial Utilizada | Ámbito de Ejecución | Propósito y Reglas RLS |
+| :--- | :--- | :--- | :--- |
+| **`supabaseAdmin` (`service_role`)** | `SUPABASE_SERVICE_ROLE_KEY` | **Exclusivamente Servidor** (Endpoints `/api/cms/*`, SSR Frontmatter en rutas administrativas protegidas). | Omite RLS para ejecutar mutaciones validadas por middleware, escribir en `cms_audit_logs`, actualizar `recruitment_config` e interactuar con el bucket `cms-media`. **Estrictamente prohibido exponerlo al cliente.** |
+| **Cliente Autenticado (Sesión CMS)** | JWT de usuario autenticado / Cookies HTTP-Only | Servidor (Astro Middleware / `Astro.locals.user`). | Asocia la identidad del usuario (`id`, `email`, `role`, `area_scope`) para validar autorizaciones antes de ejecutar cualquier mutación en el backend. |
+| **`supabase` (Cliente Anónimo)** | `PUBLIC_SUPABASE_ANON_KEY` | Servidor (Vistas públicas SSR) y Cliente (Landing pública). | Sujeto a **RLS estricto**: solo permite operaciones `SELECT` sobre registros con estado editorial `status = 'published'`, garantizando que borradores o contenidos en revisión nunca sean accesibles. |
+
+---
+
+## 6. Endpoints Internos del CMS (`/api/cms/*`)
+
+Todos los endpoints administrativos requieren autenticación mediante sesión válida inyectada en cabeceras o cookies seguras, y emiten cabeceras de prevención de caché:
+```http
+Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+Pragma: no-cache
+Expires: 0
+```
+
+Formato estándar de respuesta exitosa:
+```json
+{
+  "success": true,
+  "data": { ... },
+  "meta": {
+    "timestamp": "2026-11-22T16:00:00.000Z",
+    "total": 1,
+    "limit": 20,
+    "offset": 0
+  }
+}
+```
+
+Formato estándar de respuesta de error:
+```json
+{
+  "success": false,
+  "error": {
+    "code": "UNAUTHORIZED | FORBIDDEN_AREA | INVALID_STATUS_TRANSITION | NOT_FOUND | CONCURRENCY_CONFLICT | VALIDATION_ERROR",
+    "message": "Mensaje legible para el usuario o interfaz.",
+    "details": null
+  },
+  "meta": {
+    "timestamp": "2026-11-22T16:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 6.1. `GET /api/cms/events`
+Retorna el listado paginado de eventos del CMS (`public.cms_events`) filtrando automáticamente por el `area_scope` del actor cuando su rol es `director` o `delegate`.
+
+*   **Autenticación**: Obligatoria (`admin`, `dcc`, `director`, `delegate`).
+*   **Parámetros de Consulta (Query Params)**:
+    *   `status` *(opcional)*: `draft` | `pending_review` | `published` | `archived`.
+    *   `category` *(opcional)*: `Hackathon` | `Workshop` | `Charla` | `Competencia` | `Panel` | `Integración` | `Social` | `Clase` | `Summit`.
+    *   `area_scope` *(opcional)*: `ALL` | `ID` | `RRPP` | `GTH` | `ACD` | `DCC` | `LGE` | `FIN`. Para `director` o `delegate`, si difiere de su propio `area_scope` retorna `403`.
+    *   `is_featured` *(opcional)*: `true` | `false`.
+    *   `search` *(opcional)*: Búsqueda por coincidencia parcial en `title`, `slug` o `speaker`.
+    *   `page` *(opcional, default: 1)*: Número de página (`>= 1`).
+    *   `pageSize` *(opcional, default: 20)*: Cantidad de registros por página (`1..100`).
+*   **Respuesta 200 OK**:
+    ```json
+    {
+      "data": [
+        {
+          "id": "e3b0c442-98fc-1c14-9afb-4c2dd84f3c95",
+          "slug": "software-week-2026",
+          "title": "Software Week 2026",
+          "summary": "Congreso anual de ingeniería y tecnología",
+          "description": "Congreso organizado por UNICODE en la FIIS-UNI.",
+          "event_date": "2026-09-01T09:00:00-05:00",
+          "end_date": "2026-09-05T18:00:00-05:00",
+          "display_date": "1 – 5 Set",
+          "time_range": "09:00 AM – 05:00 PM",
+          "location": "Auditorio FIIS - UNI",
+          "category": "Workshop",
+          "area_scope": "DCC",
+          "speaker": "Ponentes invitados",
+          "thumbnail_url": "/events/software-week-banner.webp",
+          "external_url": "https://luma.com/software-week",
+          "attendees_count": 0,
+          "highlights": ["Software", "Networking"],
+          "is_featured": true,
+          "status": "published",
+          "published_at": "2026-08-20T14:30:00.000Z"
+        }
+      ],
+      "pagination": { "page": 1, "pageSize": 20, "total": 12, "totalPages": 1 }
+    }
+    ```
+
+---
+
+### 6.2. `POST /api/cms/events`
+Crea un nuevo evento y registra la acción `'create'` en `cms_audit_logs`. Si `slug` no se envía, se autogenera en formato `kebab-case` desde `title`.
+
+*   **Autenticación**: Obligatoria (`admin`, `dcc`, `director` o `delegate` dentro de su `area_scope`). Un `delegate` puede crear en `published`, `draft` o `pending_review`.
+*   **Cabeceras Requeridas**: `Content-Type: application/json`
+*   **Cuerpo de la Petición (JSON)**:
+    ```json
+    {
+      "title": "Taller de Introducción a Supabase",
+      "slug": "taller-introduccion-supabase",
+      "summary": "Aprende Supabase desde cero con el equipo de ID.",
+      "description": "Sesión práctica sobre diseño relacional y RLS en PostgreSQL.",
+      "event_date": "2026-12-05T15:00:00-05:00",
+      "end_date": "2026-12-05T17:00:00-05:00",
+      "display_date": "5 Dic 2026",
+      "time_range": "03:00 PM – 05:00 PM",
+      "location": "Virtual (Google Meet)",
+      "category": "Workshop",
+      "area_scope": "ID",
+      "speaker": "Alejandro Velarde",
+      "thumbnail_url": "/events/supabase-workshop.webp",
+      "external_url": "https://luma.com/unicode-supabase",
+      "attendees_count": 0,
+      "highlights": ["Supabase", "PostgreSQL"],
+      "is_featured": false,
+      "status": "draft"
+    }
+    ```
+*   **Respuesta 201 Created**: `{ "data": { ...eventoCreado } }`
+
+---
+
+### 6.3. `GET /api/cms/events/:id`
+Obtiene los metadatos completos de un evento específico por su identificador UUID.
+
+*   **Autenticación**: Obligatoria.
+*   **Respuestas**:
+    *   **200 OK**: `{ "data": { ...CmsEvent } }`
+    *   **404 Not Found**: Evento inexistente o sin permiso de lectura por `area_scope`.
+
+---
+
+### 6.4. `PATCH /api/cms/events/:id`
+Actualiza los campos editables de un evento existente y registra `'update'` en `cms_audit_logs`. No admite modificar `status` directamente (usar `PATCH /api/cms/events/:id/status`).
+
+*   **Autenticación**: Obligatoria (Requiere que el `area_scope` del usuario coincida con el del evento o que el rol sea `admin`/`dcc`). Un `delegate` puede editar eventos de su área, incluidos los publicados.
+*   **Cuerpo de la Petición (JSON)**: Payload parcial con los campos de `UpdateCmsEventInput`.
+*   **Respuesta 200 OK**: `{ "data": { ...eventoActualizado } }`
+
+---
+
+### 6.5. `PATCH /api/cms/events/:id/status`
+Ejecuta una transición formal en el ciclo de vida editorial del evento respetando el flujo editorial (publicación en 1 paso; revisión en 2 pasos opcional para `delegate`).
+
+*   **Autenticación**:
+    *   Transición entre `draft` ↔ `pending_review`: `delegate`, `director`, `dcc` o `admin`.
+    *   Publicación directa (`draft` → `published`), archivado y restauración: `delegate` o `director` (en su área), `dcc` o `admin`.
+    *   Aprobación o devolución de un envío (`pending_review` → `published` / `draft`): Exclusivamente `director` (en su área), `dcc` o `admin`.
+*   **Cuerpo de la Petición (JSON)**:
+    ```json
+    {
+      "status": "published",
+      "review_comment": "Contenido, enlaces de registro y banner validados por Dirección."
+    }
+    ```
+*   **Efectos Secundarios**:
+    *   Verifica la transición según la matriz de rol (`CMS_ALLOWED_TRANSITIONS_BY_ROLE`).
+    *   Registra una entrada en `cms_audit_logs` (`submit_review`, `approve_publish`, `reject_to_draft`, `archive`, `restore`) con `from_status`, `to_status` y `actor_id`.
+    *   Si el nuevo estado es `published`, actualiza `published_at = now()` y `reviewed_by`.
+*   **Respuestas**:
+    *   **200 OK**: `{ "data": { ...eventoActualizado } }`
+    *   **400 Bad Request**: Transición no permitida o estado igual al actual (`invalid_transition`).
+    *   **403 Forbidden**: El rol del usuario no tiene privilegios de publicación (`delegate` intentando aprobar o devolver un envío) o el evento pertenece a otra área.
+
+---
+
+### 6.6. `DELETE /api/cms/events/:id`
+Elimina definitivamente un evento del CMS y deja traza en `cms_audit_logs` (`metadata.operation = "hard_delete"`). Para retirar un evento sin borrarlo del historial, usar `PATCH /api/cms/events/:id/status` con `status: "archived"`.
+
+*   **Autenticación**: Exclusivamente `admin` (`area_scope = 'ALL'`).
+*   **Respuesta 200 OK**: `{ "deleted": true, "id": "..." }`
+
+---
+
+### 6.7. `GET /api/cms/call-config`
+Obtiene los parámetros públicos de la vista `/call` desde `recruitment_config.settings`.
+
+*   **Autenticación**: Obligatoria (`admin` o `area_scope: 'GTH'`).
+*   **Respuesta 200 OK**:
+    ```json
+    {
+      "success": true,
+      "data": {
+        "revision": 4,
+        "settings": {
+          "enabled": true,
+          "title": "Convocatoria 2026-II",
+          "opensAt": "2026-08-01T00:00:00-05:00",
+          "closesAt": "2026-08-31T23:59:59-05:00",
+          "scheduleStages": [
+            { "id": "stage-1", "title": "Inscripciones", "status": "completed", "order": 1 },
+            { "id": "stage-2", "title": "Entrevistas", "status": "active", "order": 2 }
+          ],
+          "areaRequirements": [
+            { "areaId": "ID", "name": "Investigación y Desarrollo", "requirements": ["..."], "enabled": true }
+          ]
+        }
+      }
+    }
+    ```
+
+---
+
+### 6.8. `PUT /api/cms/call-config`
+Actualiza atómicamente los parámetros públicos de Convocatoria con control de concurrencia optimista y auditoría.
+
+*   **Autenticación**: Exclusivamente `admin` o Director de `GTH`.
+*   **Cabeceras Requeridas**: `Content-Type: application/json`
+*   **Cuerpo de la Petición (JSON)**:
+    ```json
+    {
+      "expectedRevision": 4,
+      "settings": {
+        "enabled": false,
+        "closesAt": "2026-09-05T23:59:59-05:00"
+      },
+      "reason": "Cierre de recepción de postulaciones por límite de capacidad alcanzado."
+    }
+    ```
+*   **Protocolo de Ejecución**:
+    1. Verifica que la revisión actual en base de datos coincida con `expectedRevision`. Si no coincide, rechaza con `409 Conflict`.
+    2. Aplica la mutación, incrementando atómicamente `revision = revision + 1`.
+    3. Registra el evento en `recruitment_config_events` con el diferencial del cambio y la justificación.
+*   **Respuestas**:
+    *   **200 OK**: Parámetros actualizados exitosamente con la nueva revisión.
+    *   **409 Conflict**: Conflicto de edición concurrente (`CONCURRENCY_CONFLICT`). El cliente debe recargar los datos antes de reintentar.
+
+---
+
+### 6.9. `POST /api/cms/media/upload`
+Genera una URL firmada o sube directamente un archivo multimedia al bucket `cms-media` de Supabase Storage.
+
+*   **Autenticación**: Obligatoria.
+*   **Restricciones**:
+    *   Formatos permitidos: WebP, PNG, JPG, SVG.
+    *   Tamaño máximo: 3 MB por imagen.
+*   **Cuerpo de la Petición**: `multipart/form-data` con campo `file` y carpeta destino (`events/`, `call/`, `alliances/`).
+*   **Respuesta 200 OK**:
+    ```json
+    {
+      "success": true,
+      "data": {
+        "path": "events/software-week-banner.webp",
+        "publicUrl": "https://<supabase-project>.supabase.co/storage/v1/object/public/cms-media/events/software-week-banner.webp"
+      }
+    }
+    ```
+
+---
+
+## 7. Estrategia de Caché SWR e Invalidación
+
+Para resolver la disyuntiva entre **LCP < 2.5s** e **inmediatez de publicación**, el sistema implementa la arquitectura Stale-While-Revalidate en capa de CDN (Vercel Edge / Cloudflare):
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Usuario as Navegador Público
+    participant CDN as Vercel Edge Cache (CDN)
+    participant Astro as Astro SSR Server
+    participant DB as Supabase (PostgreSQL)
+
+    Usuario->>CDN: GET /events
+    alt Caché vigente (edad < 60s)
+        CDN-->>Usuario: 200 OK (Instantáneo desde memoria Edge, < 50ms)
+    else Caché envejecida (60s < edad < 660s)
+        CDN-->>Usuario: 200 OK (Stale content inmediato, < 50ms)
+        CDN-)Astro: Revalidación asíncrona en segundo plano
+        Astro->>DB: SELECT * FROM cms_events WHERE status = 'published'
+        DB-->>Astro: Registros actualizados
+        Astro-->>CDN: Actualiza versión en caché de CDN
+    else Caché expirada (> 660s) o primera visita
+        CDN->>Astro: Petición directa al servidor SSR
+        Astro->>DB: Consulta con cliente anónimo y RLS
+        DB-->>Astro: Datos vigentes
+        Astro-->>CDN: Respuesta con Cache-Control s-maxage=60, SWR=600
+        CDN-->>Usuario: 200 OK
+    end
+```
+
+### Invalidación y Retraso Esperado tras Mutaciones
+1. Las vistas públicas `/events` y `/call` emiten las etiquetas `Cache-Tag` (`cms:events` y `cms:call-config`, respectivamente) mediante `applyPublicDynamicCache()`.
+2. En esta etapa **no se invoca una API externa de purga en Vercel/Cloudflare** tras cada mutación (`PATCH /api/cms/events/:id/status` o `PUT /api/cms/call-config`); la actualización se propaga por expiración del TTL de CDN:
+   * **Retraso esperado:** Hasta **60 segundos** (`s-maxage=60`) más **1 petición *stale*** dentro de la ventana `stale-while-revalidate=600` mientras el servidor revalida en segundo plano.
+3. Cuando se incorpore la purga activa bajo demanda por `Cache-Tag` (vía webhook o API de Vercel), cualquier fallo en la llamada de purga será **no bloqueante** (se registrará un warning en servidor y la vista se actualizará automáticamente al expirar el `s-maxage=60`).
+
+---
+
+## 8. Estrategia de Resiliencia, Fallback y Gestión de Errores
+
+Para garantizar que la web pública de UNICODE nunca exponga pantallas de error 500 ante contingencias externas:
+
+### 8.1. Degradación Elegante en Tiempo de Ejecución
+Si el servicio de base de datos de Supabase experimenta latencia extrema, límite de conexiones o indisponibilidad temporal:
+1. La consulta SSR envuelta con `withFallback()` captura la excepción sin propagar el fallo al servidor HTTP.
+2. Se registra una advertencia en el log del servidor (`[CMS Fallback] Operación falló. Usando datos de respaldo.`).
+3. Se inyecta la colección estática de respaldo (`getEventsFallback()` o `getCallConfigFallback()`), permitiendo que el visitante visualice la cartelera base de eventos o la información general de convocatoria con status HTTP 200.
+
+### 8.2. Catálogo de Códigos de Error Estandarizados
+
+| Código de Error | HTTP Status | Causa Típica | Acción Recomendada para el Cliente |
+| :--- | :---: | :--- | :--- |
+| `UNAUTHORIZED` | 401 | Sesión inexistente o token JWT expirado. | Redirigir a `/admin/login`. |
+| `FORBIDDEN_AREA` | 403 | El usuario intenta editar o publicar contenido de un área fuera de su `area_scope`. | Mostrar advertencia de permisos insuficientes. |
+| `INVALID_STATUS_TRANSITION` | 400 | Intento de saltarse el flujo editorial (ej. pasar de `draft` directo a `published`). | Guiar al editor a pasar por `pending_review`. |
+| `NOT_FOUND` | 404 | El recurso solicitado no existe en base de datos. | Mostrar estado vacío o notificar que el registro fue retirado. |
+| `CONCURRENCY_CONFLICT` | 409 | `expectedRevision` en Convocatoria no coincide con la versión en base de datos. | Recargar configuración más reciente y reintentar. |
+| `VALIDATION_ERROR` | 422 | Payload con campos obligatorios ausentes o tipos de datos no válidos. | Resaltar los campos defectuosos en el formulario. |
+| `STORAGE_ERROR` | 502 | Fallo en la subida o firma del bucket de Supabase Storage. | Solicitar reintentar la subida o verificar peso de imagen (< 3MB). |
+| `INTERNAL_ERROR` | 500 | Error no previsto en capa de servidor. | Reportar al equipo de ID con código de rastreo. |
+
