@@ -15,6 +15,8 @@ const validation = await server.ssrLoadModule('/src/lib/cms/events-validation.ts
 const service = await server.ssrLoadModule('/src/lib/cms/events-service.ts');
 const auth = await server.ssrLoadModule('/src/lib/cms/auth.ts');
 const clientHelpers = await server.ssrLoadModule('/src/lib/cms/client.ts');
+const fallback = await server.ssrLoadModule('/src/lib/cms/fallback.ts');
+const cmsTypes = await server.ssrLoadModule('/src/types/cms.ts');
 const { CmsError } = await server.ssrLoadModule('/src/lib/cms/errors.ts');
 const indexRoute = await server.ssrLoadModule('/src/pages/api/cms/events/index.ts');
 const detailRoute = await server.ssrLoadModule('/src/pages/api/cms/events/[id].ts');
@@ -1369,4 +1371,42 @@ test('renewed session from CMS-10 middleware keeps Events POST and GET working e
   const getBody = await getRes.json();
   assert.equal(getBody.pagination.total, 1);
   assert.equal(getBody.data[0].slug, 'evento-con-sesion-renovada');
+});
+
+test('unified cms.ts contract aligns CMS_ALLOWED_TRANSITIONS_BY_ROLE and getEventsFallback', () => {
+  assert.deepEqual(cmsTypes.CMS_ALLOWED_TRANSITIONS_BY_ROLE.delegate.pending_review, []);
+  for (const target of ['draft', 'published', 'archived']) {
+    assert.throws(
+      () => validation.resolveEditorialTransition(ACTORS.delegateId, 'pending_review', target),
+      (err) => err instanceof CmsError && err.status === 403 && err.code === 'forbidden',
+    );
+  }
+  assert.equal(
+    validation.resolveEditorialTransition(ACTORS.directorId, 'pending_review', 'published'),
+    'approve_publish',
+  );
+  assert.equal(
+    validation.resolveEditorialTransition(ACTORS.dcc, 'pending_review', 'draft'),
+    'reject_to_draft',
+  );
+  assert.equal(
+    validation.resolveEditorialTransition(ACTORS.admin, 'pending_review', 'archived'),
+    'archive',
+  );
+
+  const fallbackEvents = fallback.getEventsFallback();
+  assert.ok(fallbackEvents.length > 0);
+  for (const ev of fallbackEvents) {
+    assert.equal(typeof ev.slug, 'string');
+    assert.equal(typeof ev.title, 'string');
+    assert.equal(typeof ev.event_date, 'string');
+    assert.equal(typeof ev.thumbnail_url, 'string');
+    assert.equal(typeof ev.area_scope, 'string');
+    assert.equal(ev.status, 'published');
+    assert.ok(cmsTypes.CMS_EVENT_CATEGORIES.includes(ev.category));
+    assert.equal(typeof ev.attendees_count, 'number');
+    assert.ok(Array.isArray(ev.highlights));
+    assert.equal('eventType' in ev, false);
+    assert.equal('featuredInHome' in ev, false);
+  }
 });

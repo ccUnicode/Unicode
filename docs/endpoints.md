@@ -181,7 +181,7 @@ Expires: 0
 
 ### 6.0. Autenticación y Sesión del CMS (`/api/cms/auth/*`)
 
-Endpoints dedicados al inicio, cierre y consulta de la sesión administrativa mediante Supabase Auth y cookies HTTP-Only seguras (`sb-access-token` y `sb-refresh-token`).
+Endpoints dedicados al inicio, cierre y consulta de la sesión administrativa mediante Supabase Auth y cookies HTTP-Only seguras (`sb-access-token` y `sb-refresh-token`). Tras iniciar sesión en `/admin/login`, el usuario es redirigido por defecto a `/admin/dashboard` (sin segmento `/cms`), manteniendo separados los paneles de Postulaciones (`/admin` y `/admin/recruitment`).
 
 #### 6.0.1. `POST /api/cms/auth/login`
 Autentica a un usuario con credenciales oficiales en Supabase Auth y valida que posea permisos activos en `cms_user_permissions`.
@@ -210,7 +210,8 @@ Autentica a un usuario con credenciales oficiales en Supabase Auth y valida que 
           "dbRole": "director",
           "areaScope": "ID",
           "canPublish": true
-        }
+        },
+        "redirectTo": "/admin/dashboard"
       },
       "meta": { "timestamp": "2026-11-23T12:00:00.000Z" }
     }

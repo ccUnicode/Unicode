@@ -3,6 +3,8 @@
  * para la tabla `public.cms_events`.
  */
 import {
+  CMS_ALLOWED_STATUS_TRANSITIONS,
+  CMS_ALLOWED_TRANSITIONS_BY_ROLE,
   CMS_AREA_SCOPES,
   CMS_CONTENT_STATUSES,
   CMS_EVENT_CATEGORIES,
@@ -724,13 +726,6 @@ export function validateStatusTransitionInput(input: unknown): CmsEventStatusTra
   };
 }
 
-const ALLOWED_STATUS_TRANSITIONS: Record<CmsContentStatus, readonly CmsContentStatus[]> = {
-  draft: ['pending_review', 'published', 'archived'],
-  pending_review: ['draft', 'published', 'archived'],
-  published: ['draft', 'archived'],
-  archived: ['draft', 'published'],
-};
-
 export function resolveEditorialTransition(
   actor: CmsActor,
   fromStatus: CmsContentStatus,
@@ -748,11 +743,19 @@ export function resolveEditorialTransition(
     );
   }
 
-  if (!ALLOWED_STATUS_TRANSITIONS[fromStatus].includes(toStatus)) {
+  if (!CMS_ALLOWED_STATUS_TRANSITIONS[fromStatus].includes(toStatus)) {
     throw new CmsError(
       'invalid_transition',
       `Transición editorial no permitida de '${fromStatus}' a '${toStatus}'.`,
       400,
+    );
+  }
+
+  if (!CMS_ALLOWED_TRANSITIONS_BY_ROLE[actor.role][fromStatus].includes(toStatus)) {
+    throw new CmsError(
+      'forbidden',
+      'Tu rol no tiene permisos para resolver esta transición editorial.',
+      403,
     );
   }
 
