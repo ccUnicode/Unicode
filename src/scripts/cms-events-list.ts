@@ -1,6 +1,7 @@
+import { getEditorialActionBarState } from '../lib/cms/editorial-workflow';
 import { toDateInputValue, type CmsEventViewModel } from '../lib/cms/events-ui';
 import { getCmsStatusBadgeMeta } from '../lib/cms/navigation';
-import type { CmsEditorialStatus } from '../types/cms';
+import type { CmsActor, CmsAreaScope, CmsDbRole, CmsEditorialStatus } from '../types/cms';
 
 interface EventsListState {
   status: string;
@@ -37,9 +38,17 @@ export function initCmsEventsList(): void {
   if (!root || root.dataset.cmsBound === 'true') return;
   root.dataset.cmsBound = 'true';
 
-  const canPublish = root.dataset.canPublish === 'true';
   const isGlobal = root.dataset.isGlobal === 'true';
-  const userArea = root.dataset.userArea || '';
+  const userArea = (root.dataset.userArea || 'ID') as CmsAreaScope;
+  const actorRole = (root.dataset.actorRole || 'delegate') as CmsDbRole;
+  const actorArea = (root.dataset.actorArea || userArea) as CmsAreaScope;
+  const actor: CmsActor = {
+    userId: 'session',
+    email: '',
+    role: actorRole,
+    area_scope: actorArea,
+    is_active: true,
+  };
 
   const state: EventsListState = {
     status: '',
@@ -138,7 +147,9 @@ export function initCmsEventsList(): void {
       const actionGroup = document.createElement('div');
       actionGroup.className = 'inline-flex items-center justify-end gap-2';
 
-      if (canPublish && ev.status === 'pending_review') {
+      const rowActions = getEditorialActionBarState(actor, ev.status, ev.area_scope as CmsAreaScope);
+
+      if (rowActions.capabilities.canApproveReviews && rowActions.canDirectPublish && ev.status === 'pending_review') {
         const approveBtn = document.createElement('button');
         approveBtn.type = 'button';
         approveBtn.textContent = 'Aprobar';
@@ -155,7 +166,7 @@ export function initCmsEventsList(): void {
         actionGroup.appendChild(approveBtn);
       }
 
-      if (canPublish && ev.status === 'published') {
+      if (rowActions.canArchive && ev.status === 'published') {
         const archiveBtn = document.createElement('button');
         archiveBtn.type = 'button';
         archiveBtn.textContent = 'Archivar';
@@ -170,6 +181,23 @@ export function initCmsEventsList(): void {
           document.body.style.overflow = 'hidden';
         });
         actionGroup.appendChild(archiveBtn);
+      }
+
+      if (rowActions.canRestore && ev.status === 'archived') {
+        const restoreBtn = document.createElement('button');
+        restoreBtn.type = 'button';
+        restoreBtn.textContent = 'Restaurar';
+        restoreBtn.className =
+          'px-3 py-1 rounded-full text-xs font-semibold border border-unicode/40 text-unicode hover:border-unicode transition-colors cursor-pointer';
+        restoreBtn.addEventListener('click', () => {
+          pendingAction = { eventId: ev.id, targetStatus: 'draft' };
+          if (actionModalText) {
+            actionModalText.textContent = `¿Deseas restaurar "${ev.title}" a borrador?`;
+          }
+          actionModal?.showModal();
+          document.body.style.overflow = 'hidden';
+        });
+        actionGroup.appendChild(restoreBtn);
       }
 
       const editLink = document.createElement('a');

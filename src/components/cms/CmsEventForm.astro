@@ -1,4 +1,6 @@
 ---
+import { sessionUserToCmsActor } from '../../lib/cms/auth';
+import { getEventFormActionVisibility } from '../../lib/cms/editorial-workflow';
 import { CMS_EVENT_CATEGORY_OPTIONS } from '../../lib/cms/events-ui';
 import { CMS_AREA_LABELS, isGlobalScopeUser } from '../../lib/cms/navigation';
 import { CMS_AREA_IDS, type CmsSessionUser } from '../../types/cms';
@@ -18,6 +20,13 @@ interface Props {
 
 const { mode, user, eventId = '' } = Astro.props;
 const isGlobal = isGlobalScopeUser(user);
+const actor = sessionUserToCmsActor(user);
+const initialActions = getEventFormActionVisibility(actor, mode, 'draft', actor.area_scope);
+const workflowSubtitle = initialActions.capabilities.canApproveReviews
+  ? 'Flujo de 1 Paso y aprobación de revisiones'
+  : initialActions.capabilities.canPublishDirect
+    ? 'Publicación directa en tu área (revisión opcional)'
+    : 'Flujo de 2 Pasos (Revisión)';
 
 const areaOptions = isGlobal
   ? [
@@ -36,7 +45,10 @@ const categoryOptions = CMS_EVENT_CATEGORY_OPTIONS.map((item) => ({
   id="cms-event-form-root"
   data-mode={mode}
   data-event-id={eventId}
-  data-can-publish={String(user.canPublish)}
+  data-can-publish={String(initialActions.capabilities.canPublishDirect)}
+  data-can-approve-reviews={String(initialActions.capabilities.canApproveReviews)}
+  data-actor-role={actor.role}
+  data-actor-area={actor.area_scope}
   data-user-area={user.areaScope}
   class="space-y-6"
 >
@@ -192,7 +204,7 @@ const categoryOptions = CMS_EVENT_CATEGORY_OPTIONS.map((item) => ({
     </div>
 
     <aside class="lg:col-span-4 space-y-6">
-      <CmsCard title="Publicación y Alcance" subtitle={user.canPublish ? 'Flujo de 1 Paso habilitado' : 'Flujo de 2 Pasos (Revisión)'}>
+      <CmsCard title="Publicación y Alcance" subtitle={workflowSubtitle}>
         <div class="space-y-4">
           <CmsSelect
             id="event-area-scope"
@@ -228,34 +240,83 @@ const categoryOptions = CMS_EVENT_CATEGORY_OPTIONS.map((item) => ({
         </div>
 
         <div class="mt-6 pt-5 border-t border-zinc-800/80 space-y-2.5">
-          {
-            user.canPublish ? (
-              <CmsButton id="btn-publish-direct" type="button" variant="primary" fullWidth>
-                Publicar Directamente
-              </CmsButton>
-            ) : (
-              <CmsButton id="btn-submit-review" type="button" variant="review" fullWidth>
-                Enviar a Revisión
-              </CmsButton>
-            )
-          }
+          <div
+            id="event-awaiting-review-notice"
+            class={`rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-300 ${
+              initialActions.showAwaitingReviewNotice ? '' : 'hidden'
+            }`}
+          >
+            En espera de revisión de tu Director o DCC. No puedes aprobar ni cambiar el estado mientras esté en revisión.
+          </div>
 
-          <CmsButton id="btn-save-draft" type="button" variant="secondary" fullWidth>
+          <CmsButton
+            id="btn-publish-direct"
+            type="button"
+            variant="primary"
+            fullWidth
+            class={initialActions.showPublishDirect ? '' : 'hidden'}
+          >
+            {initialActions.publishLabel}
+          </CmsButton>
+
+          <CmsButton
+            id="btn-save-draft"
+            type="button"
+            variant="secondary"
+            fullWidth
+            class={initialActions.showSaveDraft ? '' : 'hidden'}
+          >
             Guardar Borrador
           </CmsButton>
 
-          {
-            mode === 'edit' && user.canPublish && (
-              <div id="approver-extra-actions" class="pt-2 grid grid-cols-2 gap-2">
-                <CmsButton id="btn-return-draft" type="button" variant="ghost" size="sm">
-                  Devolver a Borrador
-                </CmsButton>
-                <CmsButton id="btn-archive-event" type="button" variant="danger" size="sm">
-                  Archivar
-                </CmsButton>
-              </div>
-            )
-          }
+          <CmsButton
+            id="btn-submit-review"
+            type="button"
+            variant="review"
+            fullWidth
+            class={initialActions.showSubmitReview ? '' : 'hidden'}
+          >
+            Enviar a Revisión
+          </CmsButton>
+
+          <div
+            id="approver-extra-actions"
+            class={`pt-2 flex flex-wrap gap-2 ${
+              initialActions.showReturnToDraft ||
+              initialActions.showArchive ||
+              initialActions.showRestore
+                ? ''
+                : 'hidden'
+            }`}
+          >
+            <CmsButton
+              id="btn-return-draft"
+              type="button"
+              variant="ghost"
+              size="sm"
+              class={`flex-1 ${initialActions.showReturnToDraft ? '' : 'hidden'}`}
+            >
+              Devolver a Borrador
+            </CmsButton>
+            <CmsButton
+              id="btn-archive-event"
+              type="button"
+              variant="danger"
+              size="sm"
+              class={`flex-1 ${initialActions.showArchive ? '' : 'hidden'}`}
+            >
+              Archivar
+            </CmsButton>
+            <CmsButton
+              id="btn-restore-event"
+              type="button"
+              variant="secondary"
+              size="sm"
+              class={`flex-1 ${initialActions.showRestore ? '' : 'hidden'}`}
+            >
+              Restaurar a Borrador
+            </CmsButton>
+          </div>
         </div>
       </CmsCard>
 
@@ -310,7 +371,7 @@ const categoryOptions = CMS_EVENT_CATEGORY_OPTIONS.map((item) => ({
   >
     <div class="space-y-3">
       <label for="event-review-comment" class="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-        Comentario de revisión (Opcional)
+        Comentario de revisión (Obligatorio, mín. 5 caracteres)
       </label>
       <textarea
         id="event-review-comment"

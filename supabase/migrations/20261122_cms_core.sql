@@ -478,6 +478,16 @@ BEGIN
         RETURN NEW;
     END IF;
 
+    IF OLD.status = 'pending_review' AND auth.uid() IS NOT NULL THEN
+        IF EXISTS (
+            SELECT 1 FROM public.cms_current_permission() cp
+            WHERE cp.role = 'delegate'
+        ) THEN
+            RAISE EXCEPTION 'forbidden: Solo Directores de Área, DCC o Admin pueden cambiar el estado de un evento en revisión (pending_review).'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+    END IF;
+
     IF (OLD.status = 'draft' AND NEW.status IN ('pending_review', 'published', 'archived'))
        OR (OLD.status = 'pending_review' AND NEW.status IN ('draft', 'published', 'archived'))
        OR (OLD.status = 'published' AND NEW.status IN ('draft', 'archived'))
@@ -494,6 +504,45 @@ DROP TRIGGER IF EXISTS trg_cms_events_enforce_status_transition ON public.cms_ev
 CREATE TRIGGER trg_cms_events_enforce_status_transition
     BEFORE UPDATE ON public.cms_events
     FOR EACH ROW EXECUTE FUNCTION public.cms_events_enforce_status_transition();
+
+-- Guard homólogo en Prioridad 2 (`cms_projects`, `cms_alliances`, `cms_board_members`)
+CREATE OR REPLACE FUNCTION public.cms_content_enforce_pending_review_delegate_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF OLD.status IS NOT DISTINCT FROM NEW.status THEN
+        RETURN NEW;
+    END IF;
+
+    IF OLD.status = 'pending_review' AND auth.uid() IS NOT NULL THEN
+        IF EXISTS (
+            SELECT 1 FROM public.cms_current_permission() cp
+            WHERE cp.role = 'delegate'
+        ) THEN
+            RAISE EXCEPTION 'forbidden: Solo Directores de Área, DCC o Admin pueden cambiar el estado de un registro en revisión (pending_review).'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_cms_projects_pending_review_delegate_guard ON public.cms_projects;
+CREATE TRIGGER trg_cms_projects_pending_review_delegate_guard
+    BEFORE UPDATE ON public.cms_projects
+    FOR EACH ROW EXECUTE FUNCTION public.cms_content_enforce_pending_review_delegate_guard();
+
+DROP TRIGGER IF EXISTS trg_cms_alliances_pending_review_delegate_guard ON public.cms_alliances;
+CREATE TRIGGER trg_cms_alliances_pending_review_delegate_guard
+    BEFORE UPDATE ON public.cms_alliances
+    FOR EACH ROW EXECUTE FUNCTION public.cms_content_enforce_pending_review_delegate_guard();
+
+DROP TRIGGER IF EXISTS trg_cms_board_members_pending_review_delegate_guard ON public.cms_board_members;
+CREATE TRIGGER trg_cms_board_members_pending_review_delegate_guard
+    BEFORE UPDATE ON public.cms_board_members
+    FOR EACH ROW EXECUTE FUNCTION public.cms_content_enforce_pending_review_delegate_guard();
 
 -- 12.1 Trigger de auditoría automática en escrituras directas sobre `cms_events`
 --      Evita que inserciones, transiciones o eliminaciones directas vía REST omitan `cms_audit_logs`.
@@ -1045,6 +1094,10 @@ BEGIN
     IF v_actor.area_scope <> 'ALL' AND v_current.area_scope IS DISTINCT FROM v_actor.area_scope THEN
         RAISE EXCEPTION 'forbidden: Tu cuenta (%) no tiene permisos sobre eventos del área %.',
             v_actor.area_scope, v_current.area_scope;
+    END IF;
+
+    IF v_actor.role = 'delegate' AND v_current.status = 'pending_review' THEN
+        RAISE EXCEPTION 'forbidden: Solo Directores de Área, DCC o Admin pueden aprobar, devolver o archivar eventos en revisión (pending_review).';
     END IF;
 
     IF v_current.status IS DISTINCT FROM p_expected_status THEN

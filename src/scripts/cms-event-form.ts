@@ -1,3 +1,4 @@
+import { getEventFormActionVisibility } from '../lib/cms/editorial-workflow';
 import {
   buildEventPayload,
   slugifyEventTitle,
@@ -7,9 +8,20 @@ import {
   type CmsEventViewModel,
 } from '../lib/cms/events-ui';
 import { getCmsStatusBadgeMeta } from '../lib/cms/navigation';
-import type { CmsEditorialStatus } from '../types/cms';
+import type { CmsActor, CmsAreaScope, CmsDbRole, CmsEditorialStatus } from '../types/cms';
 
 type SaveAction = 'draft' | 'pending_review' | 'published';
+
+function extractApiError(json: unknown, fallback: string): string {
+  if (!json || typeof json !== 'object') return fallback;
+  const err = (json as { error?: unknown }).error;
+  if (typeof err === 'string' && err.trim()) return err;
+  if (err && typeof err === 'object' && 'message' in err) {
+    const message = (err as { message?: unknown }).message;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return fallback;
+}
 
 function getEl<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -154,10 +166,47 @@ export function initCmsEventForm(): void {
   root.dataset.cmsBound = 'true';
 
   const mode = (root.dataset.mode === 'edit' ? 'edit' : 'create') as 'create' | 'edit';
+  const actorRole = (root.dataset.actorRole || 'delegate') as CmsDbRole;
+  const actorArea = (root.dataset.actorArea || root.dataset.userArea || 'ID') as CmsAreaScope;
+  const actor: CmsActor = {
+    userId: 'session',
+    email: '',
+    role: actorRole,
+    area_scope: actorArea,
+    is_active: true,
+  };
   let currentEventId = root.dataset.eventId || '';
+  let currentStatus: CmsEditorialStatus = 'draft';
+  let currentAreaScope: CmsAreaScope = actorArea;
   let slugEditedManually = mode === 'edit';
   let pendingFile: File | null = null;
   let previewObjectUrl: string | null = null;
+
+  function syncFormActions(status: CmsEditorialStatus, areaScope: CmsAreaScope): void {
+    currentStatus = status;
+    currentAreaScope = areaScope;
+    const visibility = getEventFormActionVisibility(actor, mode, status, areaScope);
+
+    const publishBtn = getEl<HTMLButtonElement>('btn-publish-direct');
+    if (publishBtn) {
+      publishBtn.classList.toggle('hidden', !visibility.showPublishDirect);
+      publishBtn.textContent = visibility.publishLabel;
+    }
+
+    getEl('btn-submit-review')?.classList.toggle('hidden', !visibility.showSubmitReview);
+    getEl('btn-save-draft')?.classList.toggle('hidden', !visibility.showSaveDraft);
+    getEl('btn-return-draft')?.classList.toggle('hidden', !visibility.showReturnToDraft);
+    getEl('btn-archive-event')?.classList.toggle('hidden', !visibility.showArchive);
+    getEl('btn-restore-event')?.classList.toggle('hidden', !visibility.showRestore);
+    getEl('event-awaiting-review-notice')?.classList.toggle(
+      'hidden',
+      !visibility.showAwaitingReviewNotice,
+    );
+    getEl('approver-extra-actions')?.classList.toggle(
+      'hidden',
+      !(visibility.showReturnToDraft || visibility.showArchive || visibility.showRestore),
+    );
+  }
 
   const form = getEl<HTMLFormElement>('cms-event-form');
   const loadingEl = getEl('event-form-loading');
@@ -166,6 +215,12 @@ export function initCmsEventForm(): void {
   const fileInput = getEl<HTMLInputElement>('event-thumbnail-file');
   const urlInput = getEl<HTMLInputElement>('event-thumbnail-url');
   const uploadStatus = getEl('event-upload-status');
+  const areaSelect = getEl<HTMLSelectElement>('event-area-scope');
+
+  syncFormActions(currentStatus, (areaSelect?.value as CmsAreaScope) || currentAreaScope);
+  areaSelect?.addEventListener('change', () => {
+    syncFormActions(currentStatus, (areaSelect.value as CmsAreaScope) || actorArea);
+  });
 
   getEl('event-form-alert-close')?.addEventListener('click', hideAlert);
 
@@ -216,6 +271,7 @@ export function initCmsEventForm(): void {
       'btn-save-draft',
       'btn-return-draft',
       'btn-archive-event',
+      'btn-restore-event',
     ];
     for (const id of actionIds) {
       const btn = getEl<HTMLButtonElement>(id);
@@ -267,7 +323,7 @@ export function initCmsEventForm(): void {
 
       const saveJson = await saveRes.json();
       if (!saveRes.ok || !saveJson?.data) {
-        throw new Error(saveJson?.error?.message || 'Error al guardar los datos del evento.');
+        throw new Error(extractApiError(saveJson, 'Error al guardar los datos del evento.'));
       }
 
       let savedEvent = saveJson.data as CmsEventViewModel;
@@ -282,13 +338,17 @@ export function initCmsEventForm(): void {
         const statusJson = await statusRes.json();
         if (!statusRes.ok || !statusJson?.data) {
           throw new Error(
-            statusJson?.error?.message || 'Evento guardado, pero falló el cambio de estado editorial.'
+            extractApiError(
+              statusJson,
+              'Evento guardado, pero falló el cambio de estado editorial.',
+            ),
           );
         }
         savedEvent = statusJson.data as CmsEventViewModel;
       }
 
       renderStatusBadge(savedEvent.status);
+      syncFormActions(savedEvent.status, savedEvent.area_scope as CmsAreaScope);
       const successMessages: Record<SaveAction, string> = {
         draft: 'Borrador guardado correctamente.',
         pending_review: 'Evento enviado a revisión correctamente.',
@@ -325,11 +385,12 @@ export function initCmsEventForm(): void {
       });
       const json = await res.json();
       if (!res.ok || !json?.data) {
-        throw new Error(json?.error?.message || 'No se pudo actualizar el estado del evento.');
+        throw new Error(extractApiError(json, 'No se pudo actualizar el estado del evento.'));
       }
 
       const updated = json.data as CmsEventViewModel;
       renderStatusBadge(updated.status);
+      syncFormActions(updated.status, updated.area_scope as CmsAreaScope);
       showAlert(`Estado actualizado a ${getCmsStatusBadgeMeta(updated.status).label}.`, 'success');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Error al cambiar el estado.';
@@ -343,6 +404,7 @@ export function initCmsEventForm(): void {
   getEl('btn-submit-review')?.addEventListener('click', () => handleSave('pending_review'));
   getEl('btn-publish-direct')?.addEventListener('click', () => handleSave('published'));
   getEl('btn-archive-event')?.addEventListener('click', () => transitionStatus('archived'));
+  getEl('btn-restore-event')?.addEventListener('click', () => transitionStatus('draft'));
 
   const rejectModal = getEl<HTMLDialogElement>('event-reject-modal');
   getEl('btn-return-draft')?.addEventListener('click', () => {
@@ -352,8 +414,12 @@ export function initCmsEventForm(): void {
 
   getEl('confirm-return-draft-btn')?.addEventListener('click', async () => {
     const comment = getInputValue('event-review-comment').trim();
+    if (comment.length < 5) {
+      showAlert('Ingresa un comentario de revisión de al menos 5 caracteres para devolver a borrador.', 'error');
+      return;
+    }
     rejectModal?.close();
-    await transitionStatus('draft', comment || undefined);
+    await transitionStatus('draft', comment);
   });
 
   if (mode === 'edit' && currentEventId) {
@@ -362,9 +428,11 @@ export function initCmsEventForm(): void {
         const res = await fetch(`/api/cms/events/${currentEventId}`);
         const json = await res.json();
         if (!res.ok || !json?.data) {
-          throw new Error(json?.error?.message || 'No se pudo cargar el evento solicitado.');
+          throw new Error(extractApiError(json, 'No se pudo cargar el evento solicitado.'));
         }
-        populateForm(json.data as CmsEventViewModel);
+        const loadedEvent = json.data as CmsEventViewModel;
+        populateForm(loadedEvent);
+        syncFormActions(loadedEvent.status, loadedEvent.area_scope as CmsAreaScope);
         loadingEl?.classList.add('hidden');
         form?.classList.remove('hidden');
       } catch (error) {

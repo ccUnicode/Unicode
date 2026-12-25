@@ -42,6 +42,16 @@ BEGIN
         RETURN NEW;
     END IF;
 
+    IF OLD.status = 'pending_review' AND auth.uid() IS NOT NULL THEN
+        IF EXISTS (
+            SELECT 1 FROM public.cms_current_permission() cp
+            WHERE cp.role = 'delegate'
+        ) THEN
+            RAISE EXCEPTION 'forbidden: Solo Directores de Área, DCC o Admin pueden cambiar el estado de un evento en revisión (pending_review).'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+    END IF;
+
     IF (OLD.status = 'draft' AND NEW.status IN ('pending_review', 'published', 'archived'))
        OR (OLD.status = 'pending_review' AND NEW.status IN ('draft', 'published', 'archived'))
        OR (OLD.status = 'published' AND NEW.status IN ('draft', 'archived'))
@@ -608,6 +618,10 @@ BEGIN
     IF v_actor.area_scope <> 'ALL' AND v_current.area_scope IS DISTINCT FROM v_actor.area_scope THEN
         RAISE EXCEPTION 'forbidden: Tu cuenta (%) no tiene permisos sobre eventos del área %.',
             v_actor.area_scope, v_current.area_scope;
+    END IF;
+
+    IF v_actor.role = 'delegate' AND v_current.status = 'pending_review' THEN
+        RAISE EXCEPTION 'forbidden: Solo Directores de Área, DCC o Admin pueden aprobar, devolver o archivar eventos en revisión (pending_review).';
     END IF;
 
     IF v_current.status IS DISTINCT FROM p_expected_status THEN

@@ -7,6 +7,7 @@ import CmsEmptyState from '../../../components/cms/CmsEmptyState.astro';
 import CmsLoadingSkeleton from '../../../components/cms/CmsLoadingSkeleton.astro';
 import CmsModal from '../../../components/cms/CmsModal.astro';
 import CmsLayout from '../../../layouts/CmsLayout.astro';
+import { sessionUserToCmsActor } from '../../../lib/cms/auth';
 import { CMS_EVENT_CATEGORY_OPTIONS } from '../../../lib/cms/events-ui';
 import { CMS_AREA_LABELS, isGlobalScopeUser } from '../../../lib/cms/navigation';
 import { CMS_AREA_IDS } from '../../../types/cms';
@@ -18,6 +19,7 @@ if (!user) {
 }
 
 const isGlobal = isGlobalScopeUser(user);
+const actor = sessionUserToCmsActor(user);
 const statusTabs = [
   { value: '', label: 'Todos' },
   { value: 'published', label: 'Publicados' },
@@ -41,6 +43,8 @@ const statusTabs = [
   <div
     id="cms-events-list-root"
     data-can-publish={String(user.canPublish)}
+    data-actor-role={actor.role}
+    data-actor-area={actor.area_scope}
     data-user-area={user.areaScope}
     data-is-global={String(isGlobal)}
     class="space-y-6"

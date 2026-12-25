@@ -28,6 +28,10 @@ const cmsIncrementalMigrationSql = await readFile(
   new URL('../supabase/migrations/20261124_cms_events_rpc_and_audit_hardening.sql', import.meta.url),
   'utf8',
 );
+const cmsPendingReviewGuardSql = await readFile(
+  new URL('../supabase/migrations/20261125_cms_pending_review_delegate_guard.sql', import.meta.url),
+  'utf8',
+);
 
 const ACTORS = {
   admin: {
@@ -109,6 +113,7 @@ async function createPgliteCmsHarness(t) {
   `);
   await db.exec(cmsMigrationSql);
   await db.exec(cmsIncrementalMigrationSql);
+  await db.exec(cmsPendingReviewGuardSql);
 
   for (const [key, actor] of Object.entries(ACTORS)) {
     await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [
@@ -1217,6 +1222,70 @@ test('incremental migration upgrades a CMS-9 database without re-running 2026112
       source: null,
     },
   ]);
+
+  // Aplicar migración incremental 20261125 y verificar guard `pending_review` para `delegate`
+  await db.exec(cmsPendingReviewGuardSql);
+
+  await db.exec(
+    `SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub', '${ACTORS.delegateId.userId}', false);`,
+  );
+  const pendingEvent = await db.query(
+    `INSERT INTO public.cms_events
+      (slug, title, description, event_date, location, category, area_scope, thumbnail_url, status)
+     VALUES ('evento-pending-guard', 'Evento Pending Guard', 'Desc', now(), 'UNI', 'Workshop', 'ID', '/img.webp', 'pending_review')
+     RETURNING id`,
+  );
+  const pendingEventId = pendingEvent.rows[0].id;
+
+  // Edición de metadatos sin cambio de estado sigue permitida para el delegado
+  await db.query("UPDATE public.cms_events SET summary = 'Resumen actualizado en revisión' WHERE id = $1", [
+    pendingEventId,
+  ]);
+
+  // Cambiar el estado desde pending_review queda bloqueado para el delegado (trigger directo)
+  for (const blockedStatus of ['published', 'draft', 'archived']) {
+    await assert.rejects(
+      () =>
+        db.query('UPDATE public.cms_events SET status = $1 WHERE id = $2', [
+          blockedStatus,
+          pendingEventId,
+        ]),
+      /forbidden:/,
+    );
+  }
+
+  // Mismo bloqueo para `cms_projects` en pending_review
+  const pendingProject = await db.query(
+    `INSERT INTO public.cms_projects
+      (slug, title, description, long_description, area_scope, faculty_badge, category, thumbnail_url, status)
+     VALUES ('proyecto-pending-guard', 'Proyecto Pending', 'Resumen', 'Detalle', 'ID', 'FIIS', 'Web', '/p.webp', 'pending_review')
+     RETURNING id`,
+  );
+  await assert.rejects(
+    () =>
+      db.query("UPDATE public.cms_projects SET status = 'published' WHERE id = $1", [
+        pendingProject.rows[0].id,
+      ]),
+    /forbidden:/,
+  );
+  await db.exec("RESET ROLE; SELECT set_config('request.jwt.claim.sub', '', false);");
+
+  // También queda bloqueado en la RPC cms_event_transition_status para el delegado
+  await assert.rejects(
+    () =>
+      db.query(
+        "SELECT public.cms_event_transition_status($1::uuid, 'pending_review', 'published', 'approve_publish', $2::uuid, $3::text, 'delegate')",
+        [pendingEventId, ACTORS.delegateId.userId, ACTORS.delegateId.email],
+      ),
+    /forbidden:/,
+  );
+
+  // Director de ID sí puede aprobar el evento en pending_review
+  const directorApproved = await db.query(
+    "SELECT public.cms_event_transition_status($1::uuid, 'pending_review', 'published', 'approve_publish', $2::uuid, $3::text, 'director') AS data",
+    [pendingEventId, ACTORS.directorId.userId, ACTORS.directorId.email],
+  );
+  assert.equal(directorApproved.rows[0].data.status, 'published');
 });
 
 test('resolveCmsActor reuses middleware locals.user even when request has stale cookie and aligns with CMS-10 helpers', async () => {

@@ -41,6 +41,7 @@ export interface CmsUserDisplayMeta {
   workflowLabel: string;
   isGlobalScope: boolean;
   canPublishDirect: boolean;
+  canApproveReviews: boolean;
 }
 
 export interface CmsStatusBadgeMeta {
@@ -137,7 +138,6 @@ export function isGlobalScopeUser(
  */
 export function canAccessCmsModule(user: CmsSessionUser, moduleId: CmsModuleId): boolean {
   const dbRole = resolveEffectiveDbRole(user);
-  const isGlobal = isGlobalScopeUser(user);
   const isAdmin = user.role === 'admin' || dbRole === 'admin';
   const isDcc = dbRole === 'dcc' && user.areaScope === 'ALL';
   const isDirector = dbRole === 'director' || (user.role === 'approver' && user.areaScope !== 'ALL');
@@ -157,7 +157,7 @@ export function canAccessCmsModule(user: CmsSessionUser, moduleId: CmsModuleId):
       return isAdmin || isDcc || isDirector;
     case 'pending':
     case 'audit':
-      return user.canPublish || isGlobal;
+      return isAdmin || isDcc || isDirector;
     case 'permissions':
       return isAdmin;
     case 'recruitment':
@@ -224,6 +224,8 @@ export function isCmsRouteActive(pathname: string, href: string, exact = false):
  */
 export function getCmsUserDisplayMeta(user: CmsSessionUser): CmsUserDisplayMeta {
   const dbRole = resolveEffectiveDbRole(user);
+  const canApproveReviews = dbRole === 'admin' || dbRole === 'dcc' || dbRole === 'director';
+  const canPublishDirect = Boolean(user.canPublish || canApproveReviews);
 
   const roleLabels: Record<CmsDbRole, string> = {
     admin: 'Admin General',
@@ -232,12 +234,19 @@ export function getCmsUserDisplayMeta(user: CmsSessionUser): CmsUserDisplayMeta 
     delegate: 'Delegado de Área',
   };
 
+  const workflowLabel = canApproveReviews
+    ? '1 Paso (Publicación directa y aprobaciones)'
+    : canPublishDirect
+      ? '1 Paso en su área (Revisión opcional)'
+      : '2 Pasos (Requiere aprobación)';
+
   return {
     roleLabel: roleLabels[dbRole],
     areaLabel: CMS_AREA_LABELS[user.areaScope] ?? user.areaScope,
-    workflowLabel: user.canPublish ? '1 Paso (Publicación directa)' : '2 Pasos (Requiere aprobación)',
+    workflowLabel,
     isGlobalScope: isGlobalScopeUser(user),
-    canPublishDirect: Boolean(user.canPublish),
+    canPublishDirect,
+    canApproveReviews,
   };
 }
 

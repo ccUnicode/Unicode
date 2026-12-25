@@ -235,7 +235,7 @@ erDiagram
 | Valor | Significado | Visibilidad Pública | Transiciones Permitidas |
 | :--- | :--- | :--- | :--- |
 | `'draft'` | Borrador inicial o devuelto tras revisión. | No | → `'pending_review'` (opcional) / → `'published'` (Delegado en su área, Director en su área, DCC, Admin) / → `'archived'` (Delegado en su área, Director en su área, DCC, Admin). |
-| `'pending_review'` | Enviado opcionalmente a revisión antes de publicar. | No | → `'published'` (Publicado) / → `'draft'` (Observado o devuelto) / → `'archived'`. |
+| `'pending_review'` | Enviado opcionalmente a revisión antes de publicar. | No | → `'published'` (Aprobado por Director, DCC o Admin) / → `'draft'` (Devuelto con motivo por Director, DCC o Admin) / → `'archived'` (Director, DCC o Admin). Bloqueado para cambios de estado por `delegate` en triggers y RPCs (`20261125_cms_pending_review_delegate_guard.sql`). |
 | `'published'` | Contenido oficial visible en `/`, `/events` y endpoints públicos. | Sí | → `'draft'` (Despublicar para edición) / → `'archived'` (Retirar del sitio). |
 | `'archived'` | Evento histórico oculto del sitio público conservado para auditoría. | No | → `'draft'` (Restaurar) / → `'published'` (Republicar por Delegado en su área, Director en su área, DCC o Admin). |
 

@@ -47,7 +47,7 @@ const userInitials = user.email.slice(0, 2).toUpperCase();
     }
 
     {
-      meta.canPublishDirect && pendingCount > 0 && (
+      meta.canApproveReviews && pendingCount > 0 && (
         <a
           href="/admin/cms/pending"
           title="Ir a bandeja de pendientes de aprobación"

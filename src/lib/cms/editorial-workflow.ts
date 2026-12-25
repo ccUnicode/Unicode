@@ -191,6 +191,40 @@ export function getEditorialActionBarState(
   };
 }
 
+export interface CmsEventFormActionVisibility {
+  capabilities: CmsEditorialCapabilities;
+  showPublishDirect: boolean;
+  publishLabel: 'Publicar Directamente' | 'Aprobar y Publicar';
+  showSubmitReview: boolean;
+  showSaveDraft: boolean;
+  showReturnToDraft: boolean;
+  showArchive: boolean;
+  showRestore: boolean;
+  showAwaitingReviewNotice: boolean;
+}
+
+export function getEventFormActionVisibility(
+  actor: CmsActor,
+  mode: 'create' | 'edit',
+  currentStatus: CmsContentStatus,
+  entityAreaScope: CmsAreaScope,
+): CmsEventFormActionVisibility {
+  const state = getEditorialActionBarState(actor, currentStatus, entityAreaScope);
+
+  return {
+    capabilities: state.capabilities,
+    showPublishDirect: state.canDirectPublish,
+    publishLabel:
+      currentStatus === 'pending_review' ? 'Aprobar y Publicar' : 'Publicar Directamente',
+    showSubmitReview: state.canSubmitReview,
+    showSaveDraft: state.canSaveDraft,
+    showReturnToDraft: mode === 'edit' && state.canRejectToDraft,
+    showArchive: mode === 'edit' && state.canArchive,
+    showRestore: mode === 'edit' && state.canRestore,
+    showAwaitingReviewNotice: mode === 'edit' && state.isAwaitingReview,
+  };
+}
+
 export function validateReviewComment(
   value: unknown,
   options: { required?: boolean; minLength?: number } = {},

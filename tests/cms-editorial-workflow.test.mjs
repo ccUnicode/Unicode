@@ -30,6 +30,10 @@ const cmsIncrementalMigrationSql = await readFile(
   new URL('../supabase/migrations/20261124_cms_events_rpc_and_audit_hardening.sql', import.meta.url),
   'utf8',
 );
+const cmsPendingReviewGuardSql = await readFile(
+  new URL('../supabase/migrations/20261125_cms_pending_review_delegate_guard.sql', import.meta.url),
+  'utf8',
+);
 
 const ACTORS = {
   admin: {
@@ -112,6 +116,7 @@ async function createPgliteEditorialHarness(t) {
   `);
   await db.exec(cmsMigrationSql);
   await db.exec(cmsIncrementalMigrationSql);
+  await db.exec(cmsPendingReviewGuardSql);
 
   for (const actor of Object.values(ACTORS)) {
     await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [

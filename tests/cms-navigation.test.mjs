@@ -44,7 +44,7 @@ const delegateIdUser = {
   role: 'editor',
   dbRole: 'delegate',
   areaScope: 'ID',
-  canPublish: false,
+  canPublish: true,
 };
 
 const delegateRrppUser = {
@@ -53,7 +53,7 @@ const delegateRrppUser = {
   role: 'editor',
   dbRole: 'delegate',
   areaScope: 'RRPP',
-  canPublish: false,
+  canPublish: true,
 };
 
 const delegateGthUser = {
@@ -62,7 +62,7 @@ const delegateGthUser = {
   role: 'editor',
   dbRole: 'delegate',
   areaScope: 'GTH',
-  canPublish: false,
+  canPublish: true,
 };
 
 function getItemIds(user, options = {}) {
@@ -148,12 +148,14 @@ test('getCmsUserDisplayMeta returns accurate labels and workflow descriptions', 
   assert.equal(dirMeta.roleLabel, 'Director de Área');
   assert.equal(dirMeta.areaLabel, 'Investigación y Desarrollo (ID)');
   assert.equal(dirMeta.canPublishDirect, true);
+  assert.equal(dirMeta.canApproveReviews, true);
   assert.equal(dirMeta.isGlobalScope, false);
 
   const delMeta = navModule.getCmsUserDisplayMeta(delegateIdUser);
   assert.equal(delMeta.roleLabel, 'Delegado de Área');
-  assert.equal(delMeta.canPublishDirect, false);
-  assert.match(delMeta.workflowLabel, /2 Pasos/);
+  assert.equal(delMeta.canPublishDirect, true);
+  assert.equal(delMeta.canApproveReviews, false);
+  assert.match(delMeta.workflowLabel, /Revisión opcional/);
 });
 
 test('getCmsStatusBadgeMeta resolves all editorial statuses cleanly', () => {

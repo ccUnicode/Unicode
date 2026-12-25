@@ -73,9 +73,11 @@ const editorialStatuses: readonly CmsEditorialStatus[] = [
         </div>
         <p class="text-xs sm:text-sm text-zinc-400 leading-relaxed">
           {
-            meta.canPublishDirect
+            meta.canApproveReviews
               ? 'Tu cuenta tiene permisos para publicar directamente en tu alcance y aprobar envíos pendientes de revisión.'
-              : 'Tu cuenta permite crear borradores y enviarlos a revisión para que tu Director o DCC apruebe la publicación.'
+              : meta.canPublishDirect
+                ? 'Tu cuenta permite publicar, archivar y restaurar directamente en tu área, o enviar opcionalmente a revisión de Dirección.'
+                : 'Tu cuenta permite crear borradores y enviarlos a revisión para que tu Director o DCC apruebe la publicación.'
           }
         </p>
       </CmsCard>
