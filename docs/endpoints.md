@@ -181,7 +181,7 @@ Expires: 0
 
 ### 6.0. Autenticación y Sesión del CMS (`/api/cms/auth/*`)
 
-Endpoints dedicados al inicio, cierre y consulta de la sesión administrativa mediante Supabase Auth y cookies HTTP-Only seguras (`sb-access-token` y `sb-refresh-token`).
+Endpoints dedicados al inicio, cierre y consulta de la sesión administrativa mediante Supabase Auth y cookies HTTP-Only seguras (`sb-access-token` y `sb-refresh-token`). Tras iniciar sesión en `/admin/login`, el usuario es redirigido por defecto a `/admin/dashboard` (sin segmento `/cms`), manteniendo separados los paneles de Postulaciones (`/admin` y `/admin/recruitment`).
 
 #### 6.0.1. `POST /api/cms/auth/login`
 Autentica a un usuario con credenciales oficiales en Supabase Auth y valida que posea permisos activos en `cms_user_permissions`.
@@ -210,7 +210,8 @@ Autentica a un usuario con credenciales oficiales en Supabase Auth y valida que 
           "dbRole": "director",
           "areaScope": "ID",
           "canPublish": true
-        }
+        },
+        "redirectTo": "/admin/dashboard"
       },
       "meta": { "timestamp": "2026-11-23T12:00:00.000Z" }
     }
@@ -300,8 +301,16 @@ Obtiene los parámetros públicos de la vista `/call` desde `recruitment_config.
 ### 6.3. `PUT /api/cms/call-config` *(planificado)*
 Actualiza atómicamente los parámetros públicos de Convocatoria con control de concurrencia optimista (`expectedRevision` → `409 Conflict` si difiere) y auditoría en `recruitment_config_events`.
 
-### 6.4. `POST /api/cms/media/upload` *(planificado)*
-Genera una URL firmada o sube un archivo multimedia (`WebP`, `PNG`, `JPG`, `SVG`, máx. `3 MB`) al bucket `cms-media` de Supabase Storage.
+### 6.4. `POST /api/cms/media/upload` *(Implementado — CMS-17 / CMS-12)*
+Valida y sube imágenes binarias a Supabase Storage verificando *magic bytes*, límite de tamaño por bucket y control de acceso por `area_scope`.
+
+*   **Autenticación:** Obligatoria (`resolveCmsActor`, `401`/`403`).
+*   **Cuerpo (`multipart/form-data`):**
+    *   `file`: Archivo binario `image/webp` o `image/png` (obligatorio).
+    *   `bucket`: `events-media` (default, máx. `5 MB`), `projects-media` (`5 MB`), `alliances-logos` (`2 MB`) o `institutional-media` (`5 MB`).
+    *   `area`: Sigla de área (`ALL`, `ID`, `ACD`, `GTH`, `RRPP`, `DCC`, `LGE`, `FIN`). Si se omite, toma `actor.area_scope`. Roles no globales reciben `403 Forbidden` si intentan subir a otra área.
+*   **Respuesta `201 Created`:** `{ "success": true, "data": { "path": "ID/banner-123.webp", "publicUrl": "https://<project>.supabase.co/storage/v1/object/public/events-media/ID/banner-123.webp", "bucket": "events-media", "size": 12345, "mimeType": "image/webp" }, "meta": { "timestamp": "..." } }`
+*   **Errores:** `400 Bad Request` (sin archivo, bucket/área inválidos, MIME falso o tamaño excedido), `401 Unauthorized`, `403 Forbidden` (fuera de `area_scope`), `502 Bad Gateway` (error en Storage).
 
 ---
 

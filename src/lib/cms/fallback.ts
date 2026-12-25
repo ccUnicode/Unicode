@@ -1,66 +1,96 @@
-import type { CmsEvent, CmsCallPublicSettings } from '../../types/cms';
+import {
+  CMS_EVENT_CATEGORIES,
+  type CmsCallPublicSettings,
+  type CmsEvent,
+  type CmsEventCategory,
+} from '../../types/cms';
 import { upcomingEvents, completedEvents } from '../../data/events';
 
+const DEFAULT_FALLBACK_CATEGORY: CmsEventCategory = 'Charla';
+const DEFAULT_FALLBACK_THUMBNAIL = '/mascota/mascota-unicode-fondo-individual.webp';
+
+function toSlug(value: string, fallback: string): string {
+  const normalized = value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return normalized || fallback;
+}
+
+function normalizeEventCategory(category?: string | null): CmsEventCategory {
+  if (!category) return DEFAULT_FALLBACK_CATEGORY;
+  const trimmed = category.trim();
+  return (CMS_EVENT_CATEGORIES as readonly string[]).includes(trimmed)
+    ? (trimmed as CmsEventCategory)
+    : DEFAULT_FALLBACK_CATEGORY;
+}
+
 /**
- * Genera eventos de respaldo a partir de los datos estáticos de `src/data/events.ts`.
+ * Genera eventos de respaldo a partir de los datos estáticos de `src/data/events.ts`,
+ * alineados con el contrato único snake_case de `public.cms_events`.
  * Se utiliza ante indisponibilidad temporal de la base de datos para no interrumpir el servicio público.
  */
 export function getEventsFallback(): CmsEvent[] {
+  const nowIso = new Date().toISOString();
+
   const upcoming: CmsEvent[] = upcomingEvents.map((e, index) => ({
     id: e.id || `fallback-upcoming-${index}`,
+    slug: toSlug(e.speaker, `upcoming-event-${index + 1}`),
     title: e.speaker,
-    slug: (e.speaker || '').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-    topic: e.topic,
+    summary: e.topic || null,
     description: e.description,
-    shortDescription: e.description.slice(0, 160),
-    eventType: 'upcoming',
-    status: 'published',
-    date: e.date,
-    time: e.time,
+    event_date: nowIso,
+    end_date: null,
+    display_date: e.date || null,
+    time_range: e.time || null,
     location: e.location,
-    category: 'Tecnología',
-    speakers: [
-      {
-        name: e.speaker,
-        image: e.speakerImage,
-      },
-    ],
-    image: e.speakerImage || '/mascota/mascota-unicode-fondo-individual.webp',
-    backgroundImage: e.backgroundImage,
-    registrationUrl: e.registrationUrl,
-    areaScope: 'DCC',
-    featuredInHome: true,
-    homeOrder: index + 1,
-    createdBy: 'system-fallback',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    category: DEFAULT_FALLBACK_CATEGORY,
+    area_scope: 'DCC',
+    speaker: e.speaker || null,
+    speaker_image_url: e.speakerImage || null,
+    thumbnail_url: e.speakerImage || DEFAULT_FALLBACK_THUMBNAIL,
+    background_image_url: e.backgroundImage || null,
+    external_url: e.registrationUrl || null,
+    attendees_count: 0,
+    highlights: [],
+    is_featured: true,
+    status: 'published',
+    created_by: null,
+    reviewed_by: null,
+    published_at: nowIso,
+    created_at: nowIso,
+    updated_at: nowIso,
   }));
 
   const completed: CmsEvent[] = completedEvents.map((e, index) => ({
     id: `fallback-completed-${index}`,
+    slug: toSlug(e.title, `completed-event-${index + 1}`),
     title: e.title,
-    slug: e.title.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    summary: e.description.slice(0, 160),
     description: e.description,
-    shortDescription: e.description.slice(0, 160),
-    eventType: 'completed',
-    status: 'published',
-    date: e.date,
+    event_date: nowIso,
+    end_date: null,
+    display_date: e.date || null,
+    time_range: null,
     location: e.location,
-    category: e.category,
-    attendees: e.attendees,
-    speakers: [
-      {
-        name: e.speaker,
-      },
-    ],
-    image: e.image,
-    highlights: e.highlights,
-    externalLink: e.link,
-    areaScope: 'DCC',
-    featuredInHome: false,
-    createdBy: 'system-fallback',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    category: normalizeEventCategory(e.category),
+    area_scope: 'DCC',
+    speaker: e.speaker || null,
+    speaker_image_url: null,
+    thumbnail_url: e.image || DEFAULT_FALLBACK_THUMBNAIL,
+    background_image_url: null,
+    external_url: e.link ? e.link : null,
+    attendees_count: Number.isInteger(e.attendees) && e.attendees >= 0 ? e.attendees : 0,
+    highlights: Array.isArray(e.highlights) ? e.highlights : [],
+    is_featured: false,
+    status: 'published',
+    created_by: null,
+    reviewed_by: null,
+    published_at: nowIso,
+    created_at: nowIso,
+    updated_at: nowIso,
   }));
 
   return [...upcoming, ...completed];

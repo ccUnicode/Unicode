@@ -4,12 +4,14 @@
  * matriz de transiciones permitidas, control de ámbito (`area_scope`) y
  * validación de comentarios obligatorios en devoluciones a borrador.
  */
-import type {
-  CmsActor,
-  CmsAreaScope,
-  CmsAuditAction,
-  CmsContentStatus,
-  CmsEditorialCapabilities,
+import {
+  CMS_ALLOWED_STATUS_TRANSITIONS,
+  CMS_ALLOWED_TRANSITIONS_BY_ROLE,
+  type CmsActor,
+  type CmsAreaScope,
+  type CmsAuditAction,
+  type CmsContentStatus,
+  type CmsEditorialCapabilities,
 } from '../../types/cms';
 import { CmsError } from './errors';
 
@@ -18,12 +20,7 @@ export const MAX_REVIEW_COMMENT_LENGTH = 1000;
 
 const CONTROL_CHARS_REGEX = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
-export const ALLOWED_STATUS_TRANSITIONS: Record<CmsContentStatus, readonly CmsContentStatus[]> = {
-  draft: ['pending_review', 'published', 'archived'],
-  pending_review: ['draft', 'published', 'archived'],
-  published: ['draft', 'archived'],
-  archived: ['draft', 'published'],
-};
+export const ALLOWED_STATUS_TRANSITIONS = CMS_ALLOWED_STATUS_TRANSITIONS;
 
 const GLOBAL_INITIAL_STATUSES: readonly CmsContentStatus[] = [
   'draft',
@@ -31,13 +28,6 @@ const GLOBAL_INITIAL_STATUSES: readonly CmsContentStatus[] = [
   'published',
   'archived',
 ];
-
-const DELEGATE_ALLOWED_TRANSITIONS: Record<CmsContentStatus, readonly CmsContentStatus[]> = {
-  draft: ['pending_review', 'published', 'archived'],
-  pending_review: [],
-  published: ['draft', 'archived'],
-  archived: ['draft', 'published'],
-};
 
 export function assertCmsActorActive(actor: CmsActor): void {
   if (!actor.is_active) {
@@ -136,11 +126,7 @@ export function getAllowedEditorialTransitions(
     return [];
   }
 
-  if (actor.role === 'delegate') {
-    return DELEGATE_ALLOWED_TRANSITIONS[currentStatus];
-  }
-
-  return ALLOWED_STATUS_TRANSITIONS[currentStatus];
+  return CMS_ALLOWED_TRANSITIONS_BY_ROLE[actor.role][currentStatus];
 }
 
 export interface CmsEditorialActionBarState {
@@ -322,7 +308,7 @@ export function resolveEditorialTransition(
     );
   }
 
-  if (!ALLOWED_STATUS_TRANSITIONS[fromStatus].includes(toStatus)) {
+  if (!CMS_ALLOWED_STATUS_TRANSITIONS[fromStatus].includes(toStatus)) {
     throw new CmsError(
       'invalid_transition',
       `Transición editorial no permitida de '${fromStatus}' a '${toStatus}'.`,
@@ -330,7 +316,7 @@ export function resolveEditorialTransition(
     );
   }
 
-  if (actor.role === 'delegate' && fromStatus === 'pending_review') {
+  if (!CMS_ALLOWED_TRANSITIONS_BY_ROLE[actor.role][fromStatus].includes(toStatus)) {
     throw new CmsError(
       'forbidden',
       'Solo Directores de Área, DCC o Admin pueden aprobar, devolver o archivar registros en revisión (pending_review).',

@@ -1,6 +1,6 @@
 /**
  * Autenticación y resolución de sesión unificada del CMS Unicode.
- * Unifica `#187` (CMS-10: cliente Auth aislado por petición, redirección segura a `/admin/cms`,
+ * Unifica `#187` (CMS-10: cliente Auth aislado por petición, redirección segura a `/admin/dashboard`,
  * cookies HTTP-Only y `locals.user`) con la resolución de actor de dominio (`resolveCmsActor`).
  */
 import type { AstroCookies } from 'astro';
@@ -34,14 +34,13 @@ export const CMS_AUTH_COOKIES = {
   REFRESH_TOKEN: 'sb-refresh-token',
 } as const;
 
-/** Ruta por defecto del dashboard administrativo del CMS */
-export const CMS_DEFAULT_DASHBOARD_PATH = '/admin/cms';
+/** Ruta por defecto del dashboard administrativo del CMS (sin segmento /cms) */
+export const CMS_DEFAULT_DASHBOARD_PATH = '/admin/dashboard';
 
 const CMS_ALLOWED_REDIRECT_PREFIXES = [
-  '/admin/cms',
+  '/admin/dashboard',
   '/admin/events',
   '/admin/call',
-  '/admin/dashboard',
 ] as const;
 
 /**

@@ -141,23 +141,104 @@ function populateForm(event: CmsEventViewModel): void {
   updateThumbnailPreview(event.thumbnail_url);
 }
 
-async function uploadBannerFile(file: File, areaScope: string): Promise<string> {
+export async function uploadEventBannerFile(
+  file: File,
+  areaScope: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('bucket', 'events-media');
   formData.append('area', areaScope);
 
-  const response = await fetch('/api/cms/media/upload', {
+  const response = await fetchImpl('/api/cms/media/upload', {
     method: 'POST',
     body: formData,
   });
 
   const json = await response.json();
   if (!response.ok || !json?.data?.publicUrl) {
-    throw new Error(json?.error?.message || 'No se pudo subir la imagen a Supabase Storage.');
+    throw new Error(
+      extractApiError(json, 'No se pudo subir la imagen a Supabase Storage.'),
+    );
   }
 
   return json.data.publicUrl as string;
+}
+
+export interface SubmitCmsEventFormParams {
+  values: CmsEventFormValues;
+  targetAction: SaveAction;
+  currentEventId?: string;
+  pendingFile?: File | null;
+  fetchImpl?: typeof fetch;
+  onUploadStatus?: (message: string) => void;
+}
+
+export interface SubmitCmsEventFormResult {
+  event: CmsEventViewModel;
+  uploadedUrl: string | null;
+}
+
+/**
+ * Envía el formulario de evento: sube el banner si hay un archivo pendiente,
+ * guarda los campos vía POST/PATCH y aplica el cambio de estado editorial
+ * cuando el estado actual difiere del objetivo (incluyendo publicar -> borrador).
+ */
+export async function submitCmsEventForm({
+  values,
+  targetAction,
+  currentEventId,
+  pendingFile,
+  fetchImpl = fetch,
+  onUploadStatus,
+}: SubmitCmsEventFormParams): Promise<SubmitCmsEventFormResult> {
+  const nextValues: CmsEventFormValues = { ...values };
+  let uploadedUrl: string | null = null;
+
+  if (pendingFile) {
+    onUploadStatus?.('Subiendo imagen a Supabase Storage...');
+    uploadedUrl = await uploadEventBannerFile(pendingFile, nextValues.areaScope, fetchImpl);
+    nextValues.thumbnailUrl = uploadedUrl;
+    onUploadStatus?.('Imagen subida correctamente.');
+  }
+
+  const payload = buildEventPayload(nextValues);
+  const endpoint = currentEventId ? `/api/cms/events/${currentEventId}` : '/api/cms/events';
+  const method = currentEventId ? 'PATCH' : 'POST';
+
+  const saveRes = await fetchImpl(endpoint, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const saveJson = await saveRes.json();
+  if (!saveRes.ok || !saveJson?.data) {
+    throw new Error(extractApiError(saveJson, 'Error al guardar los datos del evento.'));
+  }
+
+  let savedEvent = saveJson.data as CmsEventViewModel;
+
+  if (savedEvent.status !== targetAction) {
+    const statusRes = await fetchImpl(`/api/cms/events/${savedEvent.id}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: targetAction }),
+    });
+    const statusJson = await statusRes.json();
+    if (!statusRes.ok || !statusJson?.data) {
+      throw new Error(
+        extractApiError(
+          statusJson,
+          'Evento guardado, pero falló el cambio de estado editorial.',
+        ),
+      );
+    }
+    savedEvent = statusJson.data as CmsEventViewModel;
+  }
+
+  return { event: savedEvent, uploadedUrl };
 }
 
 export function initCmsEventForm(): void {
@@ -297,55 +378,26 @@ export function initCmsEventForm(): void {
     await setSavingState(true);
 
     try {
-      if (pendingFile) {
-        if (uploadStatus) {
-          uploadStatus.textContent = 'Subiendo imagen a Supabase Storage...';
-          uploadStatus.classList.remove('hidden');
-        }
-        const uploadedUrl = await uploadBannerFile(pendingFile, values.areaScope);
-        values.thumbnailUrl = uploadedUrl;
-        setInputValue('event-thumbnail-url', uploadedUrl);
-        pendingFile = null;
-        if (uploadStatus) {
-          uploadStatus.textContent = 'Imagen subida correctamente.';
-        }
-      }
-
-      const payload = buildEventPayload(values);
-      const endpoint = currentEventId ? `/api/cms/events/${currentEventId}` : '/api/cms/events';
-      const method = currentEventId ? 'PATCH' : 'POST';
-
-      const saveRes = await fetch(endpoint, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+      const { event: savedEvent, uploadedUrl } = await submitCmsEventForm({
+        values,
+        targetAction,
+        currentEventId: currentEventId || undefined,
+        pendingFile,
+        onUploadStatus: (message) => {
+          if (uploadStatus) {
+            uploadStatus.textContent = message;
+            uploadStatus.classList.remove('hidden');
+          }
+        },
       });
 
-      const saveJson = await saveRes.json();
-      if (!saveRes.ok || !saveJson?.data) {
-        throw new Error(extractApiError(saveJson, 'Error al guardar los datos del evento.'));
+      if (uploadedUrl) {
+        setInputValue('event-thumbnail-url', uploadedUrl);
+        updateThumbnailPreview(uploadedUrl);
+        pendingFile = null;
       }
 
-      let savedEvent = saveJson.data as CmsEventViewModel;
       currentEventId = savedEvent.id;
-
-      if (targetAction !== 'draft' && savedEvent.status !== targetAction) {
-        const statusRes = await fetch(`/api/cms/events/${savedEvent.id}/status`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: targetAction }),
-        });
-        const statusJson = await statusRes.json();
-        if (!statusRes.ok || !statusJson?.data) {
-          throw new Error(
-            extractApiError(
-              statusJson,
-              'Evento guardado, pero falló el cambio de estado editorial.',
-            ),
-          );
-        }
-        savedEvent = statusJson.data as CmsEventViewModel;
-      }
 
       renderStatusBadge(savedEvent.status);
       syncFormActions(savedEvent.status, savedEvent.area_scope as CmsAreaScope);

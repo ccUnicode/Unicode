@@ -1,10 +1,22 @@
-import type { APIRoute } from 'astro';
-import { signInCmsUser, setAuthCookies } from '../../../../lib/cms/auth';
+import type { APIRoute, AstroCookies } from 'astro';
+import {
+  CMS_DEFAULT_DASHBOARD_PATH,
+  setAuthCookies,
+  signInCmsUser,
+} from '../../../../lib/cms/auth';
 import { cmsError, cmsResponse } from '../../../../lib/cms/client';
 
 export const prerender = false;
 
-export const POST: APIRoute = async ({ request, cookies }) => {
+export interface CmsLoginHandlerOptions {
+  signIn?: typeof signInCmsUser;
+}
+
+export async function handleCmsLoginPost(
+  request: Request,
+  cookies: AstroCookies,
+  options: CmsLoginHandlerOptions = {},
+): Promise<Response> {
   try {
     const contentType = request.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
@@ -30,10 +42,9 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       });
     }
 
-    // Autenticar con Supabase Auth y validar permisos
-    const { session, permissions } = await signInCmsUser(email, password);
+    const signIn = options.signIn ?? signInCmsUser;
+    const { session, permissions } = await signIn(email, password);
 
-    // Guardar tokens en cookies HTTP-Only
     setAuthCookies(cookies, session.access_token, session.refresh_token);
 
     return cmsResponse(
@@ -46,11 +57,15 @@ export const POST: APIRoute = async ({ request, cookies }) => {
           areaScope: permissions.areaScope,
           canPublish: permissions.canPublish,
         },
+        redirectTo: CMS_DEFAULT_DASHBOARD_PATH,
       },
-      200
+      200,
     );
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Error durante el inicio de sesión.';
     return cmsError('UNAUTHORIZED', message, 401);
   }
-};
+}
+
+export const POST: APIRoute = async ({ request, cookies }) =>
+  handleCmsLoginPost(request, cookies);

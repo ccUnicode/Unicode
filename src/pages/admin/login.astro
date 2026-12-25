@@ -2,7 +2,7 @@
 export const prerender = false;
 
 import Layout from '../../layouts/Layout.astro';
-import { resolveSafeCmsRedirect } from '../../lib/cms/auth';
+import { CMS_DEFAULT_DASHBOARD_PATH, resolveSafeCmsRedirect } from '../../lib/cms/auth';
 
 const safeRedirectTarget = resolveSafeCmsRedirect(Astro.url.searchParams.get('redirect'));
 
@@ -44,7 +44,13 @@ if (Astro.locals.user) {
         </div>
 
         <!-- Formulario de inicio de sesión -->
-        <form id="cms-login-form" class="space-y-5" data-redirect={safeRedirectTarget} novalidate>
+        <form
+          id="cms-login-form"
+          class="space-y-5"
+          data-redirect={safeRedirectTarget}
+          data-default-redirect={CMS_DEFAULT_DASHBOARD_PATH}
+          novalidate
+        >
           <div>
             <label for="email" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-2">
               Correo Institucional
@@ -178,7 +184,8 @@ if (Astro.locals.user) {
         }
 
         // Redirigir al dashboard del CMS o a la ruta interna validada en servidor
-        const redirectUrl = form?.dataset.redirect || '/admin/cms';
+        const fallbackUrl = form?.dataset.defaultRedirect || '/admin/dashboard';
+        const redirectUrl = form?.dataset.redirect || fallbackUrl;
         window.location.href = redirectUrl;
       } catch (err) {
         showError('Error de conexión con el servidor. Intenta nuevamente.');
