@@ -1,9 +1,9 @@
 /**
  * ==============================================================================
- * UNICODE CMS - Contratos de Tipos e Interfaces TypeScript (CMS-2)
+ * UNICODE CMS - Contratos de Tipos e Interfaces TypeScript Unificados
  * ==============================================================================
- * Define los modelos de datos, DTOs, permisos RBAC y respuestas de API
- * para la arquitectura híbrida (SSR en Astro + Supabase BaaS).
+ * Contrato único compartido entre arquitectura (`#179` / CMS-2), autenticación
+ * (`#187` / CMS-10) y backend de Eventos sobre `public.cms_events` (CMS-9 / CMS-13).
  */
 
 // ------------------------------------------------------------------------------
@@ -17,13 +17,24 @@
  * - published: Aprobado y visible en la web pública (ccunicode.org).
  * - archived: Retirado de la web pública pero conservado en el historial.
  */
-export type CmsEditorialStatus = 'draft' | 'pending_review' | 'published' | 'archived';
+export const CMS_CONTENT_STATUSES = [
+  'draft',
+  'pending_review',
+  'published',
+  'archived',
+] as const;
+
+export type CmsEditorialStatus = (typeof CMS_CONTENT_STATUSES)[number];
+export type CmsContentStatus = CmsEditorialStatus;
 
 /** Transiciones globales permitidas entre estados editoriales (incluye publicación en 1 paso) */
-export const CMS_ALLOWED_STATUS_TRANSITIONS: Record<CmsEditorialStatus, readonly CmsEditorialStatus[]> = {
+export const CMS_ALLOWED_STATUS_TRANSITIONS: Record<
+  CmsEditorialStatus,
+  readonly CmsEditorialStatus[]
+> = {
   draft: ['pending_review', 'published', 'archived'],
   pending_review: ['draft', 'published', 'archived'],
-  published: ['archived', 'draft'],
+  published: ['draft', 'archived'],
   archived: ['draft', 'published'],
 };
 
@@ -33,13 +44,25 @@ export const CMS_ALLOWED_STATUS_TRANSITIONS: Record<CmsEditorialStatus, readonly
 
 /** Áreas oficiales de UNICODE */
 export const CMS_AREA_IDS = ['ID', 'RRPP', 'GTH', 'ACD', 'DCC', 'LGE', 'FIN'] as const;
-export type CmsAreaId = typeof CMS_AREA_IDS[number];
+export type CmsAreaId = (typeof CMS_AREA_IDS)[number];
 
 /** Alcance de permisos: áreas específicas o acceso global (ALL) */
+export const CMS_AREA_SCOPES = [
+  'ALL',
+  'ID',
+  'ACD',
+  'GTH',
+  'RRPP',
+  'DCC',
+  'LGE',
+  'FIN',
+] as const;
 export type CmsAreaScope = CmsAreaId | 'ALL';
 
-/** Roles físicos en la base de datos (`cms_user_permissions.role`) */
-export type CmsDbRole = 'admin' | 'dcc' | 'director' | 'delegate';
+/** Roles físicos en la base de datos (`public.cms_user_permissions.role`) */
+export const CMS_DB_ROLES = ['admin', 'dcc', 'director', 'delegate'] as const;
+export const CMS_ROLES = CMS_DB_ROLES;
+export type CmsDbRole = (typeof CMS_DB_ROLES)[number];
 
 /** Roles lógicos del sistema CMS */
 export type CmsRole = 'admin' | 'approver' | 'editor';
@@ -78,7 +101,7 @@ export interface CmsUserPermissions {
   updatedAt: string;
 }
 
-/** Usuario autenticado disponible en Astro.locals */
+/** Usuario autenticado disponible en `Astro.locals.user` (inyectado por `src/middleware.ts`) */
 export interface CmsSessionUser {
   id: string;
   email: string;
@@ -88,8 +111,17 @@ export interface CmsSessionUser {
   canPublish: boolean;
 }
 
+/** Actor operativo usado por los servicios backend de dominio (`cms_events`, etc.) */
+export interface CmsActor {
+  userId: string;
+  email: string;
+  role: CmsDbRole;
+  area_scope: CmsAreaScope;
+  is_active: boolean;
+}
+
 // ------------------------------------------------------------------------------
-// 3. Módulo de Eventos (cms_events — Alineado con esquema CMS-1)
+// 3. Módulo de Eventos (`public.cms_events` — Contrato único CMS-2 / CMS-13)
 // ------------------------------------------------------------------------------
 
 export const CMS_EVENT_CATEGORIES = [
@@ -103,7 +135,8 @@ export const CMS_EVENT_CATEGORIES = [
   'Clase',
   'Summit',
 ] as const;
-export type CmsEventCategory = typeof CMS_EVENT_CATEGORIES[number];
+
+export type CmsEventCategory = (typeof CMS_EVENT_CATEGORIES)[number];
 
 export type CmsEventType = 'upcoming' | 'completed';
 
@@ -124,32 +157,35 @@ export interface CmsEvent {
   id: string; // UUID v4
   slug: string;
   title: string;
-  summary?: string | null;
+  summary: string | null;
   description: string;
   event_date: string; // ISO-8601 timestamptz
-  end_date?: string | null; // ISO-8601 timestamptz
-  display_date?: string | null; // Ej. "23 May", "1 – 5 Set"
-  time_range?: string | null; // Ej. "09:30 AM – 01:00 PM"
+  end_date: string | null; // ISO-8601 timestamptz
+  display_date: string | null; // Ej. "23 May", "1 – 5 Set"
+  time_range: string | null; // Ej. "09:30 AM – 01:00 PM"
   location: string;
   category: CmsEventCategory;
   area_scope: CmsAreaScope;
-  speaker?: string | null;
-  speaker_image_url?: string | null;
+  speaker: string | null;
+  speaker_image_url: string | null;
   thumbnail_url: string;
-  background_image_url?: string | null;
-  external_url?: string | null;
+  background_image_url: string | null;
+  external_url: string | null;
   attendees_count: number;
   highlights: string[];
   is_featured: boolean;
   status: CmsEditorialStatus;
-  created_by?: string | null;
-  reviewed_by?: string | null;
-  published_at?: string | null;
+  created_by: string | null;
+  reviewed_by: string | null;
+  published_at: string | null;
   created_at: string;
   updated_at: string;
 }
 
-/** DTO para la creación de un nuevo evento (`POST /api/cms/events`) */
+/** Alias físico alineado con `public.cms_events` */
+export type CmsEventRow = CmsEvent;
+
+/** DTO de entrada para la creación de un nuevo evento (`POST /api/cms/events`) */
 export interface CreateCmsEventInput {
   title: string;
   slug?: string;
@@ -173,14 +209,40 @@ export interface CreateCmsEventInput {
   status?: Extract<CmsEditorialStatus, 'draft' | 'pending_review' | 'published'>;
 }
 
+/** DTO normalizado y validado producido por la capa de validación antes de persistir */
+export interface CmsEventCreateInput {
+  slug: string;
+  title: string;
+  summary: string | null;
+  description: string;
+  event_date: string;
+  end_date: string | null;
+  display_date: string | null;
+  time_range: string | null;
+  location: string;
+  category: CmsEventCategory;
+  area_scope: CmsAreaScope;
+  speaker: string | null;
+  speaker_image_url: string | null;
+  thumbnail_url: string;
+  background_image_url: string | null;
+  external_url: string | null;
+  attendees_count: number;
+  highlights: string[];
+  is_featured: boolean;
+  status: CmsEditorialStatus;
+}
+
 /** DTO para la actualización de un evento existente (`PATCH /api/cms/events/:id`) */
 export type UpdateCmsEventInput = Partial<Omit<CreateCmsEventInput, 'status'>>;
+export type CmsEventUpdateInput = UpdateCmsEventInput;
 
 /** DTO para cambio de estado editorial (`PATCH /api/cms/events/:id/status`) */
 export interface TransitionCmsEventStatusInput {
   status: CmsEditorialStatus;
   review_comment?: string;
 }
+export type CmsEventStatusTransitionInput = TransitionCmsEventStatusInput;
 
 /** Parámetros de filtrado para consultas de eventos (`GET /api/cms/events`) */
 export interface CmsEventFilterParams {
@@ -191,6 +253,24 @@ export interface CmsEventFilterParams {
   search?: string;
   page?: number;
   pageSize?: number;
+}
+
+/** Filtros normalizados con paginación resuelta */
+export interface CmsEventFilters extends CmsEventFilterParams {
+  page: number;
+  pageSize: number;
+}
+
+export interface CmsPaginationMeta {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface CmsPaginatedResult<T> {
+  data: T[];
+  pagination: CmsPaginationMeta;
 }
 
 // ------------------------------------------------------------------------------
@@ -239,28 +319,144 @@ export interface UpdateCmsCallPublicSettingsInput {
 }
 
 // ------------------------------------------------------------------------------
-// 5. Auditoría y Trazabilidad (cms_audit_log / recruitment_config_events)
+// 5. Auditoría y Trazabilidad (`cms_audit_logs` / `recruitment_config_events`)
 // ------------------------------------------------------------------------------
 
-export type CmsAuditAction =
-  | 'create'
-  | 'update'
-  | 'transition_status'
-  | 'publish'
-  | 'archive'
-  | 'delete';
+export const CMS_AUDIT_ACTIONS = [
+  'create',
+  'update',
+  'submit_review',
+  'approve_publish',
+  'reject_to_draft',
+  'archive',
+  'restore',
+] as const;
+
+export type CmsAuditAction = (typeof CMS_AUDIT_ACTIONS)[number];
+
+export interface CmsAuditLogInsert {
+  entity_type: string;
+  entity_id: string;
+  action: CmsAuditAction;
+  from_status: CmsContentStatus | null;
+  to_status: CmsContentStatus | null;
+  actor_id: string | null;
+  actor_email: string;
+  area_scope: CmsAreaScope | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface CmsAuditLogRow extends CmsAuditLogInsert {
+  id: string;
+  created_at: string;
+}
 
 export interface CmsAuditLogEntry {
   id: string;
   entityType: 'event' | 'call_config' | 'user_permission';
   entityId: string;
-  action: CmsAuditAction;
+  action: CmsAuditAction | 'transition_status' | 'publish' | 'delete';
   actorId: string;
   actorEmail: string;
   beforeValue?: Record<string, unknown> | null;
   afterValue?: Record<string, unknown> | null;
   reason?: string | null;
   createdAt: string;
+}
+
+export const CMS_REVIEWABLE_ENTITY_TYPES = [
+  'cms_events',
+  'cms_projects',
+  'cms_alliances',
+  'cms_board_members',
+] as const;
+
+export type CmsReviewableEntityType = (typeof CMS_REVIEWABLE_ENTITY_TYPES)[number];
+
+export const CMS_AUDIT_ENTITY_TYPES = [
+  'cms_events',
+  'cms_projects',
+  'cms_news',
+  'cms_alliances',
+  'cms_metrics',
+  'cms_board_members',
+  'recruitment_config',
+] as const;
+
+export type CmsAuditEntityType = (typeof CMS_AUDIT_ENTITY_TYPES)[number];
+
+export const CMS_REVIEW_DECISIONS = ['approve', 'reject'] as const;
+
+export type CmsReviewDecision = (typeof CMS_REVIEW_DECISIONS)[number];
+
+export interface CmsEditorialCapabilities {
+  role: CmsDbRole;
+  areaScope: CmsAreaScope;
+  isGlobalScope: boolean;
+  canPublishDirect: boolean;
+  canApproveReviews: boolean;
+  canArchive: boolean;
+  canRestore: boolean;
+  canHardDelete: boolean;
+  canSubmitForReview: boolean;
+  allowedInitialStatuses: readonly CmsContentStatus[];
+}
+
+export interface CmsPendingReviewFilters {
+  entity_type?: CmsReviewableEntityType;
+  area_scope?: CmsAreaScope;
+  page: number;
+  pageSize: number;
+}
+
+export interface CmsPendingReviewAuditSummary {
+  id: string;
+  action: CmsAuditAction;
+  actor_id: string | null;
+  actor_email: string;
+  review_comment: string | null;
+  created_at: string;
+}
+
+export interface CmsPendingReviewItem {
+  entity_type: CmsReviewableEntityType;
+  entity_id: string;
+  title: string;
+  slug: string | null;
+  summary: string | null;
+  category: string | null;
+  area_scope: CmsAreaScope;
+  status: 'pending_review';
+  thumbnail_url: string | null;
+  event_date: string | null;
+  created_by: string | null;
+  created_by_email: string | null;
+  submitted_at: string;
+  created_at: string;
+  updated_at: string;
+  latest_audit: CmsPendingReviewAuditSummary | null;
+}
+
+export interface CmsReviewDecisionInput {
+  decision: CmsReviewDecision;
+  entity_type: CmsReviewableEntityType;
+  review_comment?: string;
+}
+
+export interface CmsReviewDecisionResult {
+  data: CmsEventRow | CmsAllianceRow;
+  decision: CmsReviewDecision;
+  action: CmsAuditAction;
+  entity_type: CmsReviewableEntityType;
+}
+
+export interface CmsAuditLogFilters {
+  entity_type?: CmsAuditEntityType;
+  entity_id?: string;
+  action?: CmsAuditAction;
+  area_scope?: CmsAreaScope;
+  page: number;
+  pageSize: number;
 }
 
 // ------------------------------------------------------------------------------
@@ -303,3 +499,83 @@ export const CMS_CACHE_HEADERS = {
     Expires: '0',
   },
 } as const;
+
+// ------------------------------------------------------------------------------
+// 7. Módulo de Alianzas (`public.cms_alliances` y `public.cms_public_alliances` — CMS-23)
+// ------------------------------------------------------------------------------
+
+/** Límites oficiales de calibración visual del marquee de Alianzas (CMS-5 / CMS-23) */
+export const CMS_ALLIANCE_SCALE_LIMITS = {
+  MIN: 0.5,
+  MAX: 3.5,
+  DEFAULT: 1.0,
+  STEP: 0.05,
+} as const;
+
+export const CMS_ALLIANCE_BRIGHTNESS_LIMITS = {
+  MIN: 50,
+  MAX: 300,
+  DEFAULT: 200,
+  STEP: 5,
+} as const;
+
+/** Registro completo en `public.cms_alliances` */
+export interface CmsAlliance {
+  id: string;
+  slug: string;
+  name: string;
+  logo_url: string;
+  website_url: string | null;
+  logo_scale: number;
+  logo_brightness: number;
+  display_order: number;
+  is_active: boolean;
+  status: CmsContentStatus;
+  created_by: string | null;
+  reviewed_by: string | null;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type CmsAllianceRow = CmsAlliance;
+
+/** Vista pública `public.cms_public_alliances` (`status = 'published' AND is_active = true`) */
+export interface CmsPublicAlliance {
+  id: string;
+  slug: string;
+  name: string;
+  logo_url: string;
+  website_url: string | null;
+  logo_scale: number;
+  logo_brightness: number;
+  display_order: number;
+  published_at: string | null;
+}
+
+export interface CmsAllianceCreateInput {
+  slug: string;
+  name: string;
+  logo_url: string;
+  website_url: string | null;
+  logo_scale: number;
+  logo_brightness: number;
+  display_order: number;
+  is_active: boolean;
+  status: CmsContentStatus;
+}
+
+export type CmsAllianceUpdateInput = Partial<Omit<CmsAllianceCreateInput, 'status'>>;
+
+export interface CmsAllianceStatusTransitionInput {
+  status: CmsContentStatus;
+  review_comment?: string;
+}
+
+export interface CmsAllianceFilters {
+  status?: CmsContentStatus;
+  is_active?: boolean;
+  search?: string;
+  page: number;
+  pageSize: number;
+}

@@ -1,0 +1,47 @@
+---
+interface Props {
+  title?: string;
+  subtitle?: string;
+  padding?: 'none' | 'sm' | 'md' | 'lg';
+  hoverable?: boolean;
+  class?: string;
+}
+
+const {
+  title,
+  subtitle,
+  padding = 'md',
+  hoverable = false,
+  class: className = '',
+} = Astro.props;
+
+const paddingClasses = {
+  none: '',
+  sm: 'p-4',
+  md: 'p-5 sm:p-6',
+  lg: 'p-6 sm:p-8',
+};
+
+const hasHeader = Boolean(title || subtitle || Astro.slots.has('actions'));
+---
+
+<section
+  class={`bg-[#0F0F0F] border border-zinc-800/90 rounded-2xl transition-colors duration-200 ${hoverable ? 'hover:border-zinc-700' : ''} ${paddingClasses[padding]} ${className}`}
+>
+  {
+    hasHeader && (
+      <header class="flex flex-wrap items-start justify-between gap-3 mb-5">
+        <div class="min-w-0">
+          {title && <h2 class="text-base sm:text-lg font-bold text-white tracking-tight">{title}</h2>}
+          {subtitle && <p class="text-xs sm:text-sm text-zinc-400 mt-1">{subtitle}</p>}
+        </div>
+        {Astro.slots.has('actions') && (
+          <div class="flex items-center gap-2 shrink-0">
+            <slot name="actions" />
+          </div>
+        )}
+      </header>
+    )
+  }
+  <slot />
+</section>

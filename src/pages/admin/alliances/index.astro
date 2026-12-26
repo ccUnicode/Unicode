@@ -1,0 +1,706 @@
+---
+export const prerender = false;
+
+import CmsButton from '../../../components/cms/CmsButton.astro';
+import CmsCard from '../../../components/cms/CmsCard.astro';
+import CmsEmptyState from '../../../components/cms/CmsEmptyState.astro';
+import CmsInput from '../../../components/cms/CmsInput.astro';
+import CmsLoadingSkeleton from '../../../components/cms/CmsLoadingSkeleton.astro';
+import CmsModal from '../../../components/cms/CmsModal.astro';
+import CmsStatusBadge from '../../../components/cms/CmsStatusBadge.astro';
+import EditorialActionBar from '../../../components/cms/EditorialActionBar.astro';
+import CmsLayout from '../../../layouts/CmsLayout.astro';
+import { sessionUserToCmsActor } from '../../../lib/cms/auth';
+import { getCmsEditorialCapabilities } from '../../../lib/cms/editorial-workflow';
+import { canAccessCmsModule } from '../../../lib/cms/navigation';
+import {
+  CMS_ALLIANCE_BRIGHTNESS_LIMITS,
+  CMS_ALLIANCE_SCALE_LIMITS,
+} from '../../../types/cms';
+
+const user = Astro.locals.user;
+
+if (!user) {
+  return Astro.redirect('/admin/login?redirect=/admin/alliances');
+}
+
+const hasModuleAccess = canAccessCmsModule(user, 'alliances');
+if (!hasModuleAccess) {
+  Astro.response.status = 403;
+}
+
+const actor = sessionUserToCmsActor(user);
+const capabilities = getCmsEditorialCapabilities(actor);
+
+const statusTabs = [
+  { value: '', label: 'Todos' },
+  { value: 'published', label: 'Publicados' },
+  { value: 'pending_review', label: 'En Revisión' },
+  { value: 'draft', label: 'Borradores' },
+  { value: 'archived', label: 'Archivados' },
+] as const;
+
+const scalePresets = [
+  { value: '0.85', label: '0.85x (Ancho)' },
+  { value: '1.00', label: '1.00x (Base)' },
+  { value: '1.80', label: '1.80x (Compacto)' },
+  { value: '2.80', label: '2.80x (Margen amplio)' },
+] as const;
+
+const brightnessPresets = [
+  { value: '120', label: '120%' },
+  { value: '200', label: '200% (Base)' },
+  { value: '250', label: '250% (Oscuro)' },
+] as const;
+---
+
+<CmsLayout
+  title="Alianzas"
+  subtitle="Gestión de organizaciones aliadas, subida de logotipos y calibración del carrusel Home"
+  user={user}
+>
+  {
+    hasModuleAccess && (
+      <Fragment slot="header-actions">
+        <CmsButton id="alliances-new-top-btn" type="button" variant="primary" size="sm">
+          + Nueva Alianza
+        </CmsButton>
+      </Fragment>
+    )
+  }
+
+  {
+    !hasModuleAccess ? (
+      <CmsCard
+        title="Acceso restringido al módulo de Alianzas"
+        subtitle="Este panel es administrado exclusivamente por Admin General, DCC Global y el área de Relaciones Públicas (RRPP)."
+        padding="lg"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-4 pt-2">
+          <p class="text-sm text-zinc-400">
+            Tu sesión actual está asociada al ámbito <strong class="text-white">{user.areaScope}</strong>. Si necesitas gestionar convenios o logotipos aliados, solicita permisos para <strong class="text-unicode">RRPP</strong>.
+          </p>
+          <CmsButton href="/admin/dashboard" variant="secondary" size="sm">
+            Volver al Dashboard
+          </CmsButton>
+        </div>
+      </CmsCard>
+    ) : (
+      <div
+        id="cms-alliances-root"
+        data-actor-role={actor.role}
+        data-actor-area={actor.area_scope}
+        data-can-publish-direct={String(capabilities.canPublishDirect)}
+        data-can-approve-reviews={String(capabilities.canApproveReviews)}
+        data-can-hard-delete={String(capabilities.canHardDelete)}
+        class="space-y-6"
+      >
+        <EditorialActionBar actor={actor} entityAreaScope="RRPP" mode="summary" />
+
+        <div
+          id="alliances-global-alert"
+          role="alert"
+          class="hidden rounded-2xl border p-4 text-sm flex items-start justify-between gap-3"
+        >
+          <span id="alliances-global-alert-text"></span>
+          <button
+            type="button"
+            id="alliances-global-alert-close"
+            aria-label="Cerrar notificación"
+            class="text-xs font-bold opacity-75 hover:opacity-100 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* COLUMNA IZQUIERDA (~58%): LISTADO + VISTA PREVIA SIMULADA DEL MARQUEE */}
+          <div class="lg:col-span-7 space-y-6">
+            <CmsCard padding="sm">
+              <div class="flex flex-col gap-4">
+                <div
+                  role="tablist"
+                  aria-label="Filtrar alianzas por estado editorial"
+                  class="flex flex-wrap items-center gap-1.5 border-b border-zinc-800/80 pb-3"
+                >
+                  {statusTabs.map((tab, idx) => (
+                    <button
+                      type="button"
+                      role="tab"
+                      data-alliance-status-tab={tab.value}
+                      aria-selected={idx === 0 ? 'true' : 'false'}
+                      class={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                        idx === 0
+                          ? 'bg-unicode text-black font-bold shadow-unicode'
+                          : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                  <div class="sm:col-span-7">
+                    <label
+                      for="alliances-search-input"
+                      class="block text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-1"
+                    >
+                      Buscar organización
+                    </label>
+                    <input
+                      id="alliances-search-input"
+                      type="search"
+                      placeholder="Buscar por nombre o slug..."
+                      class="w-full bg-[#111111] border border-zinc-800 rounded-xl px-3.5 py-2 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-unicode focus:ring-1 focus:ring-unicode"
+                    />
+                  </div>
+
+                  <div class="sm:col-span-5">
+                    <label
+                      for="alliances-active-filter"
+                      class="block text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-1"
+                    >
+                      Vigencia
+                    </label>
+                    <select
+                      id="alliances-active-filter"
+                      class="w-full bg-[#111111] border border-zinc-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-unicode focus:ring-1 focus:ring-unicode cursor-pointer"
+                    >
+                      <option value="">Todas (Vigentes e inactivas)</option>
+                      <option value="true">Solo vigentes</option>
+                      <option value="false">Solo inactivas</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </CmsCard>
+
+            <div id="alliances-list-loading">
+              <CmsLoadingSkeleton variant="rows" count={5} />
+            </div>
+
+            <div
+              id="alliances-list-error"
+              role="alert"
+              class="hidden rounded-2xl border border-red-500/40 bg-red-500/10 p-5 text-sm text-red-300 flex flex-wrap items-center justify-between gap-4"
+            >
+              <span id="alliances-list-error-text">No se pudo cargar el listado de alianzas.</span>
+              <CmsButton id="alliances-retry-btn" type="button" variant="secondary" size="sm">
+                Reintentar
+              </CmsButton>
+            </div>
+
+            <div id="alliances-list-empty" class="hidden">
+              <CmsEmptyState
+                title="No hay organizaciones aliadas para este filtro"
+                description="Registra una nueva organización aliada o importa los 7 logotipos base actuales del Home para administrarlos desde el CMS."
+              >
+                <Fragment slot="action">
+                  <div class="flex flex-wrap items-center justify-center gap-3">
+                    <CmsButton id="alliances-empty-new-btn" type="button" variant="primary" size="sm">
+                      + Crear Primera Alianza
+                    </CmsButton>
+                    <CmsButton id="alliances-seed-defaults-btn" type="button" variant="secondary" size="sm">
+                      Importar logos base del Home
+                    </CmsButton>
+                  </div>
+                </Fragment>
+              </CmsEmptyState>
+            </div>
+
+            <div
+              id="alliances-table-container"
+              class="hidden overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#0F0F0F]"
+            >
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr class="border-b border-zinc-800 text-[11px] font-bold uppercase tracking-wider text-zinc-500 bg-zinc-950/60">
+                      <th class="py-3 px-3.5">Orden</th>
+                      <th class="py-3 px-3.5">Logo</th>
+                      <th class="py-3 px-3.5">Organización</th>
+                      <th class="py-3 px-3.5">Calibración</th>
+                      <th class="py-3 px-3.5">Estado</th>
+                      <th class="py-3 px-3.5 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="alliances-table-tbody" class="divide-y divide-zinc-800/70 text-sm"></tbody>
+                </table>
+              </div>
+
+              <div class="px-4 py-3 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+                <span id="alliances-summary-count">0 organizaciones registradas</span>
+                <span>Solo las alianzas <strong class="text-unicode">Publicadas</strong> y <strong class="text-white">Vigentes</strong> aparecen en el Home.</span>
+              </div>
+            </div>
+
+            {/* VISTA PREVIA SIMULADA DEL MARQUEE (`alliances.astro`) */}
+            <CmsCard
+              title="Vista previa simulada del carrusel Home"
+              subtitle="Fondo #050505 con el mismo filtro grayscale + brillo + escala que renderiza alliances.astro"
+            >
+              <Fragment slot="actions">
+                <label class="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none">
+                  <input
+                    id="alliance-preview-hover-toggle"
+                    type="checkbox"
+                    class="rounded border-zinc-700 bg-zinc-900 text-unicode focus:ring-unicode cursor-pointer"
+                  />
+                  <span>Simular Hover (color real)</span>
+                </label>
+              </Fragment>
+
+              <div class="rounded-2xl bg-[#050505] border border-zinc-800/90 px-4 py-8 overflow-hidden">
+                <div class="flex items-center justify-around gap-6 min-h-[108px]">
+                  <div class="hidden sm:flex flex-col items-center justify-center opacity-80">
+                    <div class="h-16 min-w-[120px] flex items-center justify-center">
+                      <img
+                        src="/alliance-logos/ieee-computer-society-upc.png"
+                        alt="Referencia IEEE UPC"
+                        class="h-12 w-auto object-contain opacity-40 grayscale brightness-200 contrast-125"
+                      />
+                    </div>
+                    <span class="text-[10px] text-zinc-600 mt-2">Ref. 1.00x · 200%</span>
+                  </div>
+
+                  <div
+                    id="alliance-live-preview-stage"
+                    class="group relative flex flex-col items-center justify-center min-w-[160px] min-h-[104px] rounded-xl border border-dashed border-unicode/35 bg-zinc-950/60 px-6 py-4 transition-all"
+                  >
+                    <div
+                      id="alliance-live-preview-tooltip"
+                      class="mb-3 transition-all duration-300"
+                    >
+                      <span
+                        id="alliance-live-preview-name"
+                        class="bg-zinc-900/95 text-unicode text-xs font-bold px-3.5 py-1 rounded-full border border-unicode/40 whitespace-nowrap shadow-xl"
+                      >
+                        Nueva Alianza
+                      </span>
+                    </div>
+
+                    <div class="h-16 flex items-center justify-center overflow-visible">
+                      <img
+                        id="alliance-live-preview-img"
+                        src="/alliance-logos/data-science-research-peru.png"
+                        alt="Vista previa de logotipo aliado"
+                        class="cms-alliance-preview-img h-12 md:h-14 w-auto max-w-[180px] object-contain opacity-40 transition-all duration-300"
+                        style="--preview-scale: 1; --preview-hover-scale: 1.1; --preview-brightness: 200%;"
+                      />
+                    </div>
+
+                    <span
+                      id="alliance-live-preview-metrics"
+                      class="text-[11px] font-mono text-zinc-400 mt-3"
+                    >
+                      Escala 1.00x · Brillo 200%
+                    </span>
+                  </div>
+
+                  <div class="hidden sm:flex flex-col items-center justify-center opacity-80">
+                    <div class="h-16 min-w-[120px] flex items-center justify-center">
+                      <img
+                        src="/alliance-logos/iahe-uni.jpeg"
+                        alt="Referencia IAHE UNI"
+                        class="h-12 w-auto object-contain opacity-40 grayscale brightness-200 contrast-125"
+                      />
+                    </div>
+                    <span class="text-[10px] text-zinc-600 mt-2">Ref. 1.00x · 200%</span>
+                  </div>
+                </div>
+              </div>
+            </CmsCard>
+          </div>
+
+          {/* COLUMNA DERECHA (~42%): EDITOR Y CALIBRACIÓN EN VIVO + HISTORIAL */}
+          <div class="lg:col-span-5 space-y-6">
+            <CmsCard>
+              <div class="flex flex-wrap items-center justify-between gap-2 pb-4 mb-5 border-b border-zinc-800/80">
+                <div>
+                  <span
+                    id="alliance-form-mode-kicker"
+                    class="text-[11px] font-bold uppercase tracking-widest text-unicode"
+                  >
+                    Creando registro
+                  </span>
+                  <h2 id="alliance-form-heading" class="text-lg font-bold text-white tracking-tight">
+                    Nueva organización aliada
+                  </h2>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <span id="alliance-form-status-badge">
+                    <CmsStatusBadge status="draft" size="sm" />
+                  </span>
+                  <button
+                    type="button"
+                    id="alliance-reset-form-btn"
+                    class="hidden text-xs font-semibold text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-full cursor-pointer transition-colors"
+                  >
+                    Limpiar
+                  </button>
+                </div>
+              </div>
+
+              <form id="alliance-editor-form" class="space-y-4" novalidate>
+                <input type="hidden" id="alliance-id-input" name="id" value="" />
+
+                <CmsInput
+                  id="alliance-name-input"
+                  name="name"
+                  label="Nombre oficial (name)"
+                  placeholder="Ej. Data Science Research Peru"
+                  required={true}
+                  hint="Se muestra en el atributo alt y en el tooltip flotante del marquee."
+                />
+
+                <CmsInput
+                  id="alliance-slug-input"
+                  name="slug"
+                  label="Identificador URL (slug)"
+                  placeholder="ej. data-science-research-peru"
+                  required={true}
+                  hint="Formato kebab-case único (letras minúsculas, números y guiones)."
+                />
+
+                <CmsInput
+                  id="alliance-website-input"
+                  name="website_url"
+                  type="url"
+                  label="Sitio web o red oficial (opcional)"
+                  placeholder="https://organizacion.org"
+                />
+
+                {/* SUBIDA DE LOGOTIPO A SUPABASE STORAGE (`alliances-logos`) */}
+                <div class="space-y-2 rounded-2xl bg-zinc-950/70 border border-zinc-800/90 p-4">
+                  <div class="flex items-center justify-between gap-2">
+                    <label
+                      for="alliance-logo-file-input"
+                      class="text-xs font-semibold uppercase tracking-wider text-zinc-300"
+                    >
+                      Logotipo (<code class="text-unicode">alliances-logos</code>) <span class="text-unicode">*</span>
+                    </label>
+                    <span class="text-[11px] text-zinc-500">WebP o PNG · máx. 2 MB</span>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-3">
+                    <label
+                      for="alliance-logo-file-input"
+                      class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-unicode/35 hover:border-unicode text-xs font-semibold text-unicode transition-all cursor-pointer"
+                    >
+                      <span>Subir PNG / WebP</span>
+                      <input
+                        id="alliance-logo-file-input"
+                        type="file"
+                        accept="image/webp,image/png"
+                        class="sr-only"
+                      />
+                    </label>
+                    <span id="alliance-upload-status" class="text-xs text-zinc-400">
+                      Recomendado: fondo transparente, &lt; 300 KB.
+                    </span>
+                  </div>
+
+                  <div class="pt-1">
+                    <label for="alliance-logo-url-input" class="sr-only">
+                      URL pública del logotipo
+                    </label>
+                    <input
+                      id="alliance-logo-url-input"
+                      name="logo_url"
+                      type="text"
+                      required
+                      placeholder="URL del logo en Storage o /alliance-logos/archivo.png"
+                      class="w-full bg-[#111111] border border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-unicode focus:ring-1 focus:ring-unicode font-mono"
+                    />
+                  </div>
+                </div>
+
+                {/* CONTROLES DE CALIBRACIÓN VISUAL (`logo_scale` y `logo_brightness`) */}
+                <div class="space-y-4 rounded-2xl bg-zinc-950/70 border border-zinc-800/90 p-4">
+                  <div class="flex items-center justify-between gap-2">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-white">
+                      Calibración visual del Marquee
+                    </h3>
+                    <button
+                      type="button"
+                      id="alliance-reset-calibration-btn"
+                      class="text-[11px] font-semibold text-zinc-400 hover:text-unicode cursor-pointer transition-colors"
+                    >
+                      Restablecer (1.00x / 200%)
+                    </button>
+                  </div>
+
+                  {/* ESCALA (`logo_scale`) */}
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <label for="alliance-scale-range" class="text-xs font-medium text-zinc-300">
+                        Escala visual (<code class="text-zinc-400">logo_scale</code>)
+                      </label>
+                      <input
+                        id="alliance-scale-number"
+                        name="logo_scale"
+                        type="number"
+                        min={String(CMS_ALLIANCE_SCALE_LIMITS.MIN)}
+                        max={String(CMS_ALLIANCE_SCALE_LIMITS.MAX)}
+                        step={String(CMS_ALLIANCE_SCALE_LIMITS.STEP)}
+                        value="1.00"
+                        aria-label="Valor numérico de escala del logo"
+                        class="w-20 bg-[#111111] border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-right font-mono text-unicode focus:outline-none focus:border-unicode"
+                      />
+                    </div>
+                    <input
+                      id="alliance-scale-range"
+                      type="range"
+                      min={String(CMS_ALLIANCE_SCALE_LIMITS.MIN)}
+                      max={String(CMS_ALLIANCE_SCALE_LIMITS.MAX)}
+                      step={String(CMS_ALLIANCE_SCALE_LIMITS.STEP)}
+                      value="1"
+                      class="w-full accent-[#75D32D] cursor-pointer"
+                    />
+                    <div class="flex flex-wrap gap-1.5">
+                      {scalePresets.map((preset) => (
+                        <button
+                          type="button"
+                          data-scale-preset={preset.value}
+                          class="px-2.5 py-1 rounded-full text-[11px] bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-zinc-800 cursor-pointer transition-colors"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* BRILLO (`logo_brightness`) */}
+                  <div class="space-y-2 pt-2 border-t border-zinc-800/70">
+                    <div class="flex items-center justify-between gap-2">
+                      <label for="alliance-brightness-range" class="text-xs font-medium text-zinc-300">
+                        Brillo en reposo (<code class="text-zinc-400">logo_brightness</code> %)
+                      </label>
+                      <input
+                        id="alliance-brightness-number"
+                        name="logo_brightness"
+                        type="number"
+                        min={String(CMS_ALLIANCE_BRIGHTNESS_LIMITS.MIN)}
+                        max={String(CMS_ALLIANCE_BRIGHTNESS_LIMITS.MAX)}
+                        step={String(CMS_ALLIANCE_BRIGHTNESS_LIMITS.STEP)}
+                        value="200"
+                        aria-label="Porcentaje de brillo del logo en reposo"
+                        class="w-20 bg-[#111111] border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-right font-mono text-unicode focus:outline-none focus:border-unicode"
+                      />
+                    </div>
+                    <input
+                      id="alliance-brightness-range"
+                      type="range"
+                      min={String(CMS_ALLIANCE_BRIGHTNESS_LIMITS.MIN)}
+                      max={String(CMS_ALLIANCE_BRIGHTNESS_LIMITS.MAX)}
+                      step={String(CMS_ALLIANCE_BRIGHTNESS_LIMITS.STEP)}
+                      value="200"
+                      class="w-full accent-[#75D32D] cursor-pointer"
+                    />
+                    <div class="flex flex-wrap gap-1.5">
+                      {brightnessPresets.map((preset) => (
+                        <button
+                          type="button"
+                          data-brightness-preset={preset.value}
+                          class="px-2.5 py-1 rounded-full text-[11px] bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-zinc-800 cursor-pointer transition-colors"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* ORDEN Y VIGENCIA */}
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center rounded-2xl bg-zinc-950/70 border border-zinc-800/90 p-4">
+                  <div>
+                    <label
+                      for="alliance-order-input"
+                      class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1"
+                    >
+                      Orden (<code class="text-zinc-300">display_order</code>)
+                    </label>
+                    <input
+                      id="alliance-order-input"
+                      name="display_order"
+                      type="number"
+                      min="0"
+                      max="10000"
+                      step="1"
+                      value="0"
+                      class="w-full bg-[#111111] border border-zinc-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-unicode"
+                    />
+                  </div>
+
+                  <div class="pt-2 sm:pt-5">
+                    <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                      <input
+                        id="alliance-active-checkbox"
+                        name="is_active"
+                        type="checkbox"
+                        checked
+                        class="w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-unicode focus:ring-unicode cursor-pointer"
+                      />
+                      <span class="text-sm font-medium text-zinc-200">Convenio vigente</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* AVISO DE BLOQUEO EN REVISIÓN PARA DELEGADO */}
+                <div
+                  id="alliance-awaiting-review-banner"
+                  class="hidden rounded-xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-xs text-amber-300"
+                >
+                  Esta alianza está en espera de revisión por Dirección RRPP, DCC o Admin. Puedes actualizar sus datos o calibración, pero solo un aprobador puede resolver su estado.
+                </div>
+
+                {/* BOTONERA EDITORIAL DINÁMICA */}
+                <div class="pt-2 flex flex-wrap items-center gap-2.5 border-t border-zinc-800/80">
+                  <CmsButton
+                    id="alliance-publish-btn"
+                    type="button"
+                    variant="primary"
+                    size="md"
+                  >
+                    Publicar directamente
+                  </CmsButton>
+
+                  <CmsButton
+                    id="alliance-save-btn"
+                    type="submit"
+                    variant="secondary"
+                    size="md"
+                  >
+                    Guardar borrador
+                  </CmsButton>
+
+                  <CmsButton
+                    id="alliance-submit-review-btn"
+                    type="button"
+                    variant="review"
+                    size="sm"
+                  >
+                    Enviar a revisión
+                  </CmsButton>
+
+                  <CmsButton
+                    id="alliance-reject-btn"
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    class="hidden"
+                  >
+                    Devolver a borrador
+                  </CmsButton>
+
+                  <CmsButton
+                    id="alliance-archive-btn"
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    class="hidden"
+                  >
+                    Archivar
+                  </CmsButton>
+
+                  <CmsButton
+                    id="alliance-restore-btn"
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    class="hidden"
+                  >
+                    Restaurar a borrador
+                  </CmsButton>
+                </div>
+              </form>
+            </CmsCard>
+
+            {/* TRAZABILIDAD EN `cms_audit_logs` */}
+            <CmsCard
+              title="Trazabilidad editorial"
+              subtitle="Movimientos registrados en cms_audit_logs para Alianzas (RRPP)"
+            >
+              <div id="alliances-audit-list" class="space-y-3 text-xs text-zinc-400">
+                Cargando historial reciente...
+              </div>
+            </CmsCard>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  {/* MODAL PARA DEVOLUCIÓN A BORRADOR CON COMENTARIO OBLIGATORIO */}
+  <CmsModal
+    id="alliance-reject-modal"
+    title="Devolver alianza a borrador"
+    description="Indica las observaciones para el equipo de Relaciones Públicas (mínimo 5 caracteres)."
+  >
+    <div class="space-y-2">
+      <label
+        for="alliance-reject-comment-input"
+        class="block text-xs font-semibold uppercase tracking-wider text-zinc-400"
+      >
+        Motivo u observación <span class="text-unicode">*</span>
+      </label>
+      <textarea
+        id="alliance-reject-comment-input"
+        rows="3"
+        placeholder="Ej. Ajustar brillo a 220% o subir versión del logo sin fondo blanco..."
+        class="w-full bg-[#111111] border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-unicode"
+      ></textarea>
+      <p id="alliance-reject-error" class="hidden text-xs text-red-400" role="alert"></p>
+    </div>
+
+    <Fragment slot="footer">
+      <CmsButton type="button" variant="secondary" size="sm" data-cms-modal-close>
+        Cancelar
+      </CmsButton>
+      <CmsButton id="alliance-reject-confirm-btn" type="button" variant="review" size="sm">
+        Confirmar devolución
+      </CmsButton>
+    </Fragment>
+  </CmsModal>
+
+  {/* MODAL PARA ELIMINACIÓN FÍSICA (SOLO ADMIN GLOBAL) */}
+  <CmsModal
+    id="alliance-delete-modal"
+    title="Eliminar organización aliada"
+    description="Esta acción eliminará permanentemente el registro de public.cms_alliances y quedará auditada."
+  >
+    <p id="alliance-delete-modal-text" class="text-sm text-zinc-300"></p>
+
+    <Fragment slot="footer">
+      <CmsButton type="button" variant="secondary" size="sm" data-cms-modal-close>
+        Cancelar
+      </CmsButton>
+      <CmsButton id="alliance-delete-confirm-btn" type="button" variant="danger" size="sm">
+        Eliminar definitivamente
+      </CmsButton>
+    </Fragment>
+  </CmsModal>
+</CmsLayout>
+
+<style>
+  .cms-alliance-preview-img {
+    transform: scale(var(--preview-scale, 1));
+    filter: grayscale(100%) brightness(var(--preview-brightness, 200%)) contrast(1.25);
+  }
+
+  #alliance-live-preview-stage:hover .cms-alliance-preview-img,
+  #alliance-live-preview-stage[data-force-hover='true'] .cms-alliance-preview-img {
+    opacity: 1;
+    transform: scale(var(--preview-hover-scale, 1.1));
+    filter: grayscale(0%) brightness(100%) contrast(1);
+  }
+</style>
+
+<script>
+  import { initCmsAlliancesAdmin } from '../../../scripts/cms-alliances-admin';
+
+  initCmsAlliancesAdmin();
+  document.addEventListener('astro:page-load', initCmsAlliancesAdmin);
+</script>

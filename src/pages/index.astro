@@ -1,4 +1,6 @@
 ---
+export const prerender = false;
+
 import Layout from "../layouts/Layout.astro";
 import Navbar from "../components/navbar.astro";
 import Hero from "../components/hero.astro";
@@ -8,6 +10,12 @@ import Us from "../components/components-home/us.astro";
 import Alliances from "../components/components-home/alliances.astro";
 import ExploreUnicode from "../components/components-home/explore-unicode.astro";
 import Presidents from "../components/components-home/presidents.astro";
+import { applyPublicDynamicCache, CMS_CACHE_TAGS } from "../lib/cms/cache";
+
+applyPublicDynamicCache(Astro.response.headers, [
+	CMS_CACHE_TAGS.ALLIANCES,
+	CMS_CACHE_TAGS.HOME_NEWS,
+]);
 ---
 
 <Layout title="Inicio">

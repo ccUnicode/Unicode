@@ -1,134 +1,175 @@
 ---
 /**
- * Alianzas.astro
- * Renders the "OUR ALLIANCES" section, displaying an infinite scrolling marquee
- * of corporate partner logos and dynamic balancing metrics.
- *
- * @component
+ * alliances.astro
+ * Renderiza dinámicamente la sección "NUESTRAS ALIANZAS" en el Home consumiendo
+ * `public.cms_public_alliances` (`status = 'published' AND is_active = true`)
+ * con normalización visual dinámica (`logo_scale` y `logo_brightness`) y
+ * fallback seguro ante indisponibilidad de base de datos (CMS-23).
  */
+import { getPublicAlliances } from '../../lib/cms/alliances-service';
+import type { CmsPublicAlliance } from '../../types/cms';
 
-const allianceImages = import.meta.glob<{ default: any }>(
-  "/src/assets/alliance-logos/*.{png,jpg,jpeg,svg,webp}",
-  { eager: true }
-);
+interface Props {
+  alliances?: CmsPublicAlliance[];
+}
 
-const alianzas = Object.entries(allianceImages).map(([path, module]) => {
-  const fileName = path.split("/").pop() || "";
-  const rawName = fileName.split(".")[0];
-  
-  // Normalized visual scaling factors to balance partner logos
-  let scale = "scale-100";
-  let hoverScale = "group-hover:scale-110";
-  let brightness = "brightness-200";
-  
-  if (rawName.includes("cibersec-uni")) {
-    scale = "scale-[1.8]";
-    hoverScale = "group-hover:scale-[2.0]";
-  } else if (rawName.includes("lead-utp")) {
-    scale = "scale-[2.8]";
-    hoverScale = "group-hover:scale-[3.1]";
-    brightness = "brightness-[250%]";
-  } else if (rawName.includes("data-science")) {
-    scale = "scale-[0.85]";
-    hoverScale = "group-hover:scale-[0.95]";
+const { alliances: injectedAlliances } = Astro.props as Props;
+const alianzas = injectedAlliances ?? (await getPublicAlliances());
+
+function buildSeamlessBaseRow(
+  items: readonly CmsPublicAlliance[],
+  minItems = 6,
+): CmsPublicAlliance[] {
+  if (items.length === 0) return [];
+  if (items.length >= minItems) return [...items];
+
+  const expanded: CmsPublicAlliance[] = [];
+  while (expanded.length < minItems) {
+    expanded.push(...items);
   }
+  return expanded;
+}
 
-  return {
-    name: rawName.replace(/-/g, " "),
-    logo: module.default.src,
-    scale,
-    hoverScale,
-    brightness
-  };
-});
+const alianzasFila1 = buildSeamlessBaseRow(alianzas);
+const alianzasFila2 = buildSeamlessBaseRow([...alianzas].reverse());
 
-const alianzasFila1 = [...alianzas];
-const alianzasFila2 = [...alianzas].reverse();
+function buildLogoInlineStyle(alianza: CmsPublicAlliance): string {
+  const scale = Number.isFinite(alianza.logo_scale) ? alianza.logo_scale : 1;
+  const hoverScale = Number((scale * 1.1).toFixed(2));
+  const brightness = Number.isFinite(alianza.logo_brightness) ? alianza.logo_brightness : 200;
+  return `--alliance-scale: ${scale}; --alliance-hover-scale: ${hoverScale}; --alliance-brightness: ${brightness}%;`;
+}
 ---
 
-<section id="alianzas" class="w-full py-16 md:py-24 relative overflow-hidden">
-  <div class="max-w-7xl mx-auto px-6">
-    <div class="text-center mb-6">
-      <h2
-        class="text-3xl sm:text-4xl md:text-5xl font-extrabold text-white tracking-tight"
-      >
-        NUESTRAS <span class="text-unicode text-glow">ALIANZAS</span>
-      </h2>
-    </div>
+{
+  alianzas.length > 0 && (
+    <section id="alianzas" class="w-full py-16 md:py-24 relative overflow-hidden">
+      <div class="max-w-7xl mx-auto px-6">
+        <div class="text-center mb-6">
+          <h2 class="text-3xl sm:text-4xl md:text-5xl font-extrabold text-white tracking-tight">
+            NUESTRAS <span class="text-unicode text-glow">ALIANZAS</span>
+          </h2>
+        </div>
 
-    <p
-      class="text-zinc-300/80 text-sm md:text-base text-center max-w-xl mx-auto mb-14 leading-relaxed"
-    >
-      Trabajamos de la mano con organizaciones de primer nivel para potenciar la educación 
-      y fomentar el desarrollo tecnológico en nuestra comunidad.
-    </p>
+        <p class="text-zinc-300/80 text-sm md:text-base text-center max-w-xl mx-auto mb-14 leading-relaxed">
+          Trabajamos de la mano con organizaciones de primer nivel para potenciar la educación y
+          fomentar el desarrollo tecnológico en nuestra comunidad.
+        </p>
 
-    <div class="flex flex-col gap-2 overflow-hidden mask-image-fade py-6">
-      <div class="relative w-full flex overflow-hidden py-14 -my-4">
-        <div
-          class="animate-marquee flex gap-12 whitespace-nowrap items-center h-full"
-        >
-          {
-            [...alianzasFila1, ...alianzasFila1, ...alianzasFila1].map(
-              (alianza) => (
-                <div class="group relative flex items-center justify-center min-w-[140px] md:min-w-[180px] h-20 md:h-28 transition-all duration-300">
-                  <img 
-                    src={alianza.logo} 
-                    alt={alianza.name} 
-                    title={alianza.name}
-                    class={`h-12 md:h-16 w-auto object-contain opacity-40 grayscale ${alianza.brightness} ${alianza.scale} ${alianza.hoverScale} contrast-125 group-hover:opacity-100 group-hover:grayscale-0 group-hover:brightness-100 transition-all duration-500`}
-                  />
-                  <div class="absolute -top-2 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-hover:-top-11 transition-all duration-500 pointer-events-none z-50">
-                    <span class="bg-zinc-900/95 text-unicode text-[10px] md:text-sm font-bold px-4 py-2 rounded-full border border-unicode/40 whitespace-nowrap shadow-2xl backdrop-blur-md">
-                      {alianza.name}
-                    </span>
+        <div class="flex flex-col gap-2 overflow-hidden mask-image-fade py-6">
+          <div class="relative w-full flex overflow-hidden py-14 -my-4">
+            <div class="animate-marquee flex gap-12 whitespace-nowrap items-center h-full">
+              {[...alianzasFila1, ...alianzasFila1, ...alianzasFila1].map((alianza) =>
+                alianza.website_url ? (
+                  <a
+                    href={alianza.website_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Visitar sitio oficial de ${alianza.name}`}
+                    class="group relative flex items-center justify-center min-w-[140px] md:min-w-[180px] h-20 md:h-28 transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-unicode rounded-xl"
+                  >
+                    <img
+                      src={alianza.logo_url}
+                      alt={alianza.name}
+                      title={alianza.name}
+                      width="180"
+                      height="64"
+                      loading="lazy"
+                      decoding="async"
+                      style={buildLogoInlineStyle(alianza)}
+                      class="alliance-logo h-12 md:h-16 w-auto object-contain opacity-40 group-hover:opacity-100 group-focus-visible:opacity-100 transition-all duration-500"
+                    />
+                    <div class="absolute -top-2 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-hover:-top-11 group-focus-visible:opacity-100 group-focus-visible:-top-11 transition-all duration-500 pointer-events-none z-50">
+                      <span class="bg-zinc-900/95 text-unicode text-[10px] md:text-sm font-bold px-4 py-2 rounded-full border border-unicode/40 whitespace-nowrap shadow-2xl backdrop-blur-md">
+                        {alianza.name}
+                      </span>
+                    </div>
+                  </a>
+                ) : (
+                  <div class="group relative flex items-center justify-center min-w-[140px] md:min-w-[180px] h-20 md:h-28 transition-all duration-300">
+                    <img
+                      src={alianza.logo_url}
+                      alt={alianza.name}
+                      title={alianza.name}
+                      width="180"
+                      height="64"
+                      loading="lazy"
+                      decoding="async"
+                      style={buildLogoInlineStyle(alianza)}
+                      class="alliance-logo h-12 md:h-16 w-auto object-contain opacity-40 group-hover:opacity-100 transition-all duration-500"
+                    />
+                    <div class="absolute -top-2 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-hover:-top-11 transition-all duration-500 pointer-events-none z-50">
+                      <span class="bg-zinc-900/95 text-unicode text-[10px] md:text-sm font-bold px-4 py-2 rounded-full border border-unicode/40 whitespace-nowrap shadow-2xl backdrop-blur-md">
+                        {alianza.name}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              ),
-            )
-          }
+                ),
+              )}
+            </div>
+          </div>
+
+          <div class="relative w-full flex overflow-hidden py-14 -my-4">
+            <div class="animate-marquee-reverse flex gap-12 whitespace-nowrap items-center h-full">
+              {[...alianzasFila2, ...alianzasFila2, ...alianzasFila2].map((alianza) =>
+                alianza.website_url ? (
+                  <a
+                    href={alianza.website_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Visitar sitio oficial de ${alianza.name}`}
+                    class="group relative flex items-center justify-center min-w-[140px] md:min-w-[180px] h-20 md:h-28 transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-unicode rounded-xl"
+                  >
+                    <img
+                      src={alianza.logo_url}
+                      alt={alianza.name}
+                      title={alianza.name}
+                      width="180"
+                      height="64"
+                      loading="lazy"
+                      decoding="async"
+                      style={buildLogoInlineStyle(alianza)}
+                      class="alliance-logo h-12 md:h-16 w-auto object-contain opacity-40 group-hover:opacity-100 group-focus-visible:opacity-100 transition-all duration-500"
+                    />
+                    <div class="absolute -top-2 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-hover:-top-11 group-focus-visible:opacity-100 group-focus-visible:-top-11 transition-all duration-500 pointer-events-none z-50">
+                      <span class="bg-zinc-900/95 text-unicode text-[10px] md:text-sm font-bold px-4 py-2 rounded-full border border-unicode/40 whitespace-nowrap shadow-2xl backdrop-blur-md">
+                        {alianza.name}
+                      </span>
+                    </div>
+                  </a>
+                ) : (
+                  <div class="group relative flex items-center justify-center min-w-[140px] md:min-w-[180px] h-20 md:h-28 transition-all duration-300">
+                    <img
+                      src={alianza.logo_url}
+                      alt={alianza.name}
+                      title={alianza.name}
+                      width="180"
+                      height="64"
+                      loading="lazy"
+                      decoding="async"
+                      style={buildLogoInlineStyle(alianza)}
+                      class="alliance-logo h-12 md:h-16 w-auto object-contain opacity-40 group-hover:opacity-100 transition-all duration-500"
+                    />
+                    <div class="absolute -top-2 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-hover:-top-11 transition-all duration-500 pointer-events-none z-50">
+                      <span class="bg-zinc-900/95 text-unicode text-[10px] md:text-sm font-bold px-4 py-2 rounded-full border border-unicode/40 whitespace-nowrap shadow-2xl backdrop-blur-md">
+                        {alianza.name}
+                      </span>
+                    </div>
+                  </div>
+                ),
+              )}
+            </div>
+          </div>
         </div>
       </div>
-
-      <div class="relative w-full flex overflow-hidden py-14 -my-4">
-        <div
-          class="animate-marquee-reverse flex gap-12 whitespace-nowrap items-center h-full"
-        >
-          {
-            [...alianzasFila2, ...alianzasFila2, ...alianzasFila2].map(
-              (alianza) => (
-                <div class="group relative flex items-center justify-center min-w-[140px] md:min-w-[180px] h-20 md:h-28 transition-all duration-300">
-                  <img 
-                    src={alianza.logo} 
-                    alt={alianza.name} 
-                    title={alianza.name}
-                    class={`h-12 md:h-16 w-auto object-contain opacity-40 grayscale ${alianza.brightness} ${alianza.scale} ${alianza.hoverScale} contrast-125 group-hover:opacity-100 group-hover:grayscale-0 group-hover:brightness-100 transition-all duration-500`}
-                  />
-                  <div class="absolute -top-2 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-hover:-top-11 transition-all duration-500 pointer-events-none z-50">
-                    <span class="bg-zinc-900/95 text-unicode text-[10px] md:text-sm font-bold px-4 py-2 rounded-full border border-unicode/40 whitespace-nowrap shadow-2xl backdrop-blur-md">
-                      {alianza.name}
-                    </span>
-                  </div>
-                </div>
-              ),
-            )
-          }
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
+    </section>
+  )
+}
 
 <style>
   /* Edge gradient masking for fading marquee boundaries */
   .mask-image-fade {
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      black 15%,
-      black 85%,
-      transparent
-    );
+    mask-image: linear-gradient(to right, transparent, black 15%, black 85%, transparent);
     -webkit-mask-image: linear-gradient(
       to right,
       transparent,
@@ -136,6 +177,17 @@ const alianzasFila2 = [...alianzas].reverse();
       black 85%,
       transparent
     );
+  }
+
+  .alliance-logo {
+    transform: scale(var(--alliance-scale, 1));
+    filter: grayscale(100%) brightness(var(--alliance-brightness, 200%)) contrast(1.25);
+  }
+
+  .group:hover .alliance-logo,
+  .group:focus-visible .alliance-logo {
+    transform: scale(var(--alliance-hover-scale, 1.1));
+    filter: grayscale(0%) brightness(100%) contrast(1);
   }
 
   .animate-marquee {
@@ -147,17 +199,27 @@ const alianzasFila2 = [...alianzas].reverse();
   }
 
   .animate-marquee:hover,
-  .animate-marquee-reverse:hover {
+  .animate-marquee-reverse:hover,
+  .animate-marquee:focus-within,
+  .animate-marquee-reverse:focus-within {
     animation-play-state: paused;
   }
 
   @keyframes marquee {
-    0% { transform: translateX(0); }
-    100% { transform: translateX(calc(-33.333%)); }
+    0% {
+      transform: translateX(0);
+    }
+    100% {
+      transform: translateX(calc(-33.333%));
+    }
   }
 
   @keyframes marquee-reverse {
-    0% { transform: translateX(calc(-33.333%)); }
-    100% { transform: translateX(0); }
+    0% {
+      transform: translateX(calc(-33.333%));
+    }
+    100% {
+      transform: translateX(0);
+    }
   }
 </style>
