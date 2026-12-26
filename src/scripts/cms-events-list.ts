@@ -12,29 +12,63 @@ interface EventsListState {
   totalPages: number;
 }
 
-function getEl<T extends HTMLElement>(id: string): T | null {
-  return document.getElementById(id) as T | null;
+export interface CmsEventsListEnv {
+  doc?: Document;
+  win?: Window;
+  fetchFn?: typeof fetch;
 }
 
-function createStatusBadgeNode(status: CmsEditorialStatus): HTMLSpanElement {
-  const meta = getCmsStatusBadgeMeta(status);
-  const badge = document.createElement('span');
-  badge.className = `inline-flex items-center gap-1.5 rounded-full border whitespace-nowrap px-2.5 py-1 text-xs ${meta.badgeClass}`;
-
-  const dot = document.createElement('span');
-  dot.className = `w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`;
-  dot.setAttribute('aria-hidden', 'true');
-
-  const label = document.createElement('span');
-  label.textContent = meta.label;
-
-  badge.append(dot, label);
-  return badge;
+function extractApiErrorMessage(payload: unknown, fallback: string): string {
+  if (!payload || typeof payload !== 'object') return fallback;
+  const record = payload as Record<string, unknown>;
+  if (typeof record.error === 'string' && record.error.trim()) {
+    return record.error.trim();
+  }
+  if (record.error && typeof record.error === 'object') {
+    const msg = (record.error as Record<string, unknown>).message;
+    if (typeof msg === 'string' && msg.trim()) {
+      return msg.trim();
+    }
+  }
+  return fallback;
 }
 
-export function initCmsEventsList(): void {
+function isAbortError(error: unknown): boolean {
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      'name' in error &&
+      (error as { name?: string }).name === 'AbortError',
+  );
+}
+
+export function initCmsEventsList(env: CmsEventsListEnv = {}) {
+  const doc = env.doc ?? document;
+  const win = env.win ?? window;
+  const fetchFn = env.fetchFn ?? win.fetch.bind(win);
+
+  function getEl<T extends HTMLElement>(id: string): T | null {
+    return doc.getElementById(id) as T | null;
+  }
+
+  function createStatusBadgeNode(status: CmsEditorialStatus): HTMLSpanElement {
+    const meta = getCmsStatusBadgeMeta(status);
+    const badge = doc.createElement('span');
+    badge.className = `inline-flex items-center gap-1.5 rounded-full border whitespace-nowrap px-2.5 py-1 text-xs ${meta.badgeClass}`;
+
+    const dot = doc.createElement('span');
+    dot.className = `w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`;
+    dot.setAttribute('aria-hidden', 'true');
+
+    const label = doc.createElement('span');
+    label.textContent = meta.label;
+
+    badge.append(dot, label);
+    return badge;
+  }
+
   const root = getEl('cms-events-list-root');
-  if (!root || root.dataset.cmsBound === 'true') return;
+  if (!root || root.dataset.cmsBound === 'true') return null;
   root.dataset.cmsBound = 'true';
 
   const canPublish = root.dataset.canPublish === 'true';
@@ -52,7 +86,9 @@ export function initCmsEventsList(): void {
   };
 
   let pendingAction: { eventId: string; targetStatus: CmsEditorialStatus } | null = null;
-  let searchTimer: number | null = null;
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  let latestRequestId = 0;
+  let activeController: AbortController | null = null;
 
   const loadingEl = getEl('events-list-loading');
   const errorEl = getEl('events-list-error');
@@ -79,29 +115,30 @@ export function initCmsEventsList(): void {
     tbody.innerHTML = '';
 
     for (const ev of events) {
-      const tr = document.createElement('tr');
+      const tr = doc.createElement('tr');
       tr.className = 'hover:bg-zinc-900/40 transition-colors';
 
       // Column 1: Thumbnail + Title
-      const tdEvent = document.createElement('td');
+      const tdEvent = doc.createElement('td');
       tdEvent.className = 'py-3.5 px-4';
-      const wrapper = document.createElement('div');
+      const wrapper = doc.createElement('div');
       wrapper.className = 'flex items-center gap-3 min-w-[220px]';
 
-      const thumb = document.createElement('img');
+      const thumb = doc.createElement('img');
       thumb.src = ev.thumbnail_url || '/logos/logo-unicode.webp';
       thumb.alt = ev.title;
       thumb.className = 'w-14 h-9 rounded-lg object-cover border border-zinc-800 bg-zinc-900 shrink-0';
       thumb.loading = 'lazy';
 
-      const textBox = document.createElement('div');
+      const textBox = doc.createElement('div');
       textBox.className = 'min-w-0';
-      const titleLink = document.createElement('a');
+      const titleLink = doc.createElement('a');
       titleLink.href = `/admin/events/${ev.id}`;
-      titleLink.className = 'font-semibold text-white hover:text-unicode transition-colors block truncate max-w-xs';
+      titleLink.className =
+        'font-semibold text-white hover:text-unicode transition-colors block truncate max-w-xs';
       titleLink.textContent = ev.title;
 
-      const slugSub = document.createElement('span');
+      const slugSub = doc.createElement('span');
       slugSub.className = 'text-xs text-zinc-500 block truncate max-w-xs';
       slugSub.textContent = ev.slug;
 
@@ -110,36 +147,37 @@ export function initCmsEventsList(): void {
       tdEvent.appendChild(wrapper);
 
       // Column 2: Area
-      const tdArea = document.createElement('td');
+      const tdArea = doc.createElement('td');
       tdArea.className = 'py-3.5 px-4 whitespace-nowrap';
-      const areaPill = document.createElement('span');
-      areaPill.className = 'px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-xs font-bold text-zinc-300';
+      const areaPill = doc.createElement('span');
+      areaPill.className =
+        'px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-xs font-bold text-zinc-300';
       areaPill.textContent = ev.area_scope;
       tdArea.appendChild(areaPill);
 
       // Column 3: Category
-      const tdCategory = document.createElement('td');
+      const tdCategory = doc.createElement('td');
       tdCategory.className = 'py-3.5 px-4 text-zinc-300 whitespace-nowrap';
       tdCategory.textContent = ev.category;
 
       // Column 4: Date
-      const tdDate = document.createElement('td');
+      const tdDate = doc.createElement('td');
       tdDate.className = 'py-3.5 px-4 text-zinc-400 whitespace-nowrap';
       tdDate.textContent = ev.display_date || toDateInputValue(ev.event_date) || '—';
 
       // Column 5: Editorial Status
-      const tdStatus = document.createElement('td');
+      const tdStatus = doc.createElement('td');
       tdStatus.className = 'py-3.5 px-4 whitespace-nowrap';
       tdStatus.appendChild(createStatusBadgeNode(ev.status));
 
       // Column 6: Actions
-      const tdActions = document.createElement('td');
+      const tdActions = doc.createElement('td');
       tdActions.className = 'py-3.5 px-4 text-right whitespace-nowrap';
-      const actionGroup = document.createElement('div');
+      const actionGroup = doc.createElement('div');
       actionGroup.className = 'inline-flex items-center justify-end gap-2';
 
       if (canPublish && ev.status === 'pending_review') {
-        const approveBtn = document.createElement('button');
+        const approveBtn = doc.createElement('button');
         approveBtn.type = 'button';
         approveBtn.textContent = 'Aprobar';
         approveBtn.className =
@@ -150,13 +188,13 @@ export function initCmsEventsList(): void {
             actionModalText.textContent = `¿Deseas aprobar y publicar "${ev.title}" en la web pública?`;
           }
           actionModal?.showModal();
-          document.body.style.overflow = 'hidden';
+          doc.body.style.overflow = 'hidden';
         });
         actionGroup.appendChild(approveBtn);
       }
 
       if (canPublish && ev.status === 'published') {
-        const archiveBtn = document.createElement('button');
+        const archiveBtn = doc.createElement('button');
         archiveBtn.type = 'button';
         archiveBtn.textContent = 'Archivar';
         archiveBtn.className =
@@ -167,12 +205,12 @@ export function initCmsEventsList(): void {
             actionModalText.textContent = `¿Deseas archivar "${ev.title}"? Se retirará de la cartelera activa.`;
           }
           actionModal?.showModal();
-          document.body.style.overflow = 'hidden';
+          doc.body.style.overflow = 'hidden';
         });
         actionGroup.appendChild(archiveBtn);
       }
 
-      const editLink = document.createElement('a');
+      const editLink = doc.createElement('a');
       editLink.href = `/admin/events/${ev.id}`;
       editLink.textContent = 'Editar';
       editLink.className =
@@ -186,10 +224,18 @@ export function initCmsEventsList(): void {
   }
 
   async function fetchEvents(): Promise<void> {
+    latestRequestId += 1;
+    const requestId = latestRequestId;
+
+    activeController?.abort();
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    activeController = controller;
+
+    const requestPage = state.page;
     setViewState('loading');
 
     const params = new URLSearchParams();
-    params.set('page', String(state.page));
+    params.set('page', String(requestPage));
     params.set('pageSize', String(state.pageSize));
     if (state.status) params.set('status', state.status);
     if (state.search) params.set('search', state.search);
@@ -197,11 +243,19 @@ export function initCmsEventsList(): void {
     if (state.areaScope) params.set('area_scope', state.areaScope);
 
     try {
-      const response = await fetch(`/api/cms/events?${params.toString()}`);
+      const response = await fetchFn(
+        `/api/cms/events?${params.toString()}`,
+        controller ? { signal: controller.signal } : undefined,
+      );
+      if (requestId !== latestRequestId) return;
+
       const json = await response.json();
+      if (requestId !== latestRequestId) return;
 
       if (!response.ok || !Array.isArray(json?.data)) {
-        throw new Error(json?.error?.message || 'Error al obtener la lista de eventos.');
+        throw new Error(
+          extractApiErrorMessage(json, 'Error al obtener la lista de eventos.'),
+        );
       }
 
       const events = json.data as CmsEventViewModel[];
@@ -215,13 +269,16 @@ export function initCmsEventsList(): void {
 
       renderRows(events);
       if (summaryEl) {
-        summaryEl.textContent = `Página ${state.page} de ${state.totalPages} (${total} evento${total === 1 ? '' : 's'})`;
+        summaryEl.textContent = `Página ${requestPage} de ${state.totalPages} (${total} evento${total === 1 ? '' : 's'})`;
       }
-      if (prevBtn) prevBtn.disabled = state.page <= 1;
-      if (nextBtn) nextBtn.disabled = state.page >= state.totalPages;
+      if (prevBtn) prevBtn.disabled = requestPage <= 1;
+      if (nextBtn) nextBtn.disabled = requestPage >= state.totalPages;
 
       setViewState('table');
     } catch (error) {
+      if (requestId !== latestRequestId || isAbortError(error)) {
+        return;
+      }
       if (errorTextEl) {
         errorTextEl.textContent =
           error instanceof Error ? error.message : 'Error de conexión al cargar eventos.';
@@ -230,12 +287,12 @@ export function initCmsEventsList(): void {
     }
   }
 
-  document.querySelectorAll<HTMLButtonElement>('[data-status-tab]').forEach((tabBtn) => {
+  doc.querySelectorAll<HTMLButtonElement>('[data-status-tab]').forEach((tabBtn) => {
     tabBtn.addEventListener('click', () => {
       state.status = tabBtn.dataset.statusTab || '';
       state.page = 1;
 
-      document.querySelectorAll<HTMLButtonElement>('[data-status-tab]').forEach((btn) => {
+      doc.querySelectorAll<HTMLButtonElement>('[data-status-tab]').forEach((btn) => {
         const isSelected = btn === tabBtn;
         btn.setAttribute('aria-selected', String(isSelected));
         btn.className = isSelected
@@ -243,61 +300,63 @@ export function initCmsEventsList(): void {
           : 'px-4 py-2 rounded-full text-xs font-semibold border transition-all cursor-pointer bg-[#0F0F0F] text-zinc-400 border-zinc-800 hover:text-white hover:border-zinc-700';
       });
 
-      fetchEvents();
+      void fetchEvents();
     });
   });
 
   getEl<HTMLInputElement>('events-search-input')?.addEventListener('input', (e) => {
     const value = (e.currentTarget as HTMLInputElement).value.trim();
-    if (searchTimer) window.clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(() => {
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
       state.search = value;
       state.page = 1;
-      fetchEvents();
+      void fetchEvents();
     }, 300);
   });
 
   getEl<HTMLSelectElement>('events-category-filter')?.addEventListener('change', (e) => {
     state.category = (e.currentTarget as HTMLSelectElement).value;
     state.page = 1;
-    fetchEvents();
+    void fetchEvents();
   });
 
   getEl<HTMLSelectElement>('events-area-filter')?.addEventListener('change', (e) => {
     state.areaScope = (e.currentTarget as HTMLSelectElement).value;
     state.page = 1;
-    fetchEvents();
+    void fetchEvents();
   });
 
   prevBtn?.addEventListener('click', () => {
     if (state.page > 1) {
       state.page -= 1;
-      fetchEvents();
+      void fetchEvents();
     }
   });
 
   nextBtn?.addEventListener('click', () => {
     if (state.page < state.totalPages) {
       state.page += 1;
-      fetchEvents();
+      void fetchEvents();
     }
   });
 
-  getEl('events-retry-btn')?.addEventListener('click', () => fetchEvents());
+  getEl('events-retry-btn')?.addEventListener('click', () => {
+    void fetchEvents();
+  });
 
   actionConfirmBtn?.addEventListener('click', async () => {
     if (!pendingAction) return;
     actionConfirmBtn.disabled = true;
 
     try {
-      const res = await fetch(`/api/cms/events/${pendingAction.eventId}/status`, {
+      const res = await fetchFn(`/api/cms/events/${pendingAction.eventId}/status`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: pendingAction.targetStatus }),
       });
       if (!res.ok) {
         const json = await res.json();
-        throw new Error(json?.error?.message || 'No se pudo completar la acción.');
+        throw new Error(extractApiErrorMessage(json, 'No se pudo completar la acción.'));
       }
       actionModal?.close();
       pendingAction = null;
@@ -305,7 +364,8 @@ export function initCmsEventsList(): void {
     } catch (error) {
       actionModal?.close();
       if (errorTextEl) {
-        errorTextEl.textContent = error instanceof Error ? error.message : 'Error al actualizar estado.';
+        errorTextEl.textContent =
+          error instanceof Error ? error.message : 'Error al actualizar estado.';
       }
       setViewState('error');
     } finally {
@@ -313,5 +373,11 @@ export function initCmsEventsList(): void {
     }
   });
 
-  fetchEvents();
+  const initialFetchPromise = fetchEvents();
+
+  return {
+    state,
+    fetchEvents,
+    initialFetchPromise,
+  };
 }

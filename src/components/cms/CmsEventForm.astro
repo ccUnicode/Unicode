@@ -241,12 +241,15 @@ const categoryOptions = CMS_EVENT_CATEGORY_OPTIONS.map((item) => ({
           }
 
           <CmsButton id="btn-save-draft" type="button" variant="secondary" fullWidth>
-            Guardar Borrador
+            {mode === 'edit' ? 'Guardar Cambios' : 'Guardar Borrador'}
           </CmsButton>
 
           {
-            mode === 'edit' && user.canPublish && (
-              <div id="approver-extra-actions" class="pt-2 grid grid-cols-2 gap-2">
+            user.canPublish && (
+              <div
+                id="approver-extra-actions"
+                class={`pt-2 grid grid-cols-2 gap-2 ${mode === 'edit' ? '' : 'hidden'}`}
+              >
                 <CmsButton id="btn-return-draft" type="button" variant="ghost" size="sm">
                   Devolver a Borrador
                 </CmsButton>
@@ -334,5 +337,7 @@ const categoryOptions = CMS_EVENT_CATEGORY_OPTIONS.map((item) => ({
   import { initCmsEventForm } from '../../scripts/cms-event-form';
 
   initCmsEventForm();
-  document.addEventListener('astro:page-load', initCmsEventForm);
+  document.addEventListener('astro:page-load', () => {
+    initCmsEventForm();
+  });
 </script>

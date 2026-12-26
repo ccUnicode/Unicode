@@ -210,5 +210,7 @@ const statusTabs = [
   import { initCmsEventsList } from '../../../scripts/cms-events-list';
 
   initCmsEventsList();
-  document.addEventListener('astro:page-load', initCmsEventsList);
+  document.addEventListener('astro:page-load', () => {
+    initCmsEventsList();
+  });
 </script>
