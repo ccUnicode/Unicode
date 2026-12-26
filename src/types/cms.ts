@@ -444,7 +444,7 @@ export interface CmsReviewDecisionInput {
 }
 
 export interface CmsReviewDecisionResult {
-  data: CmsEventRow;
+  data: CmsEventRow | CmsAllianceRow;
   decision: CmsReviewDecision;
   action: CmsAuditAction;
   entity_type: CmsReviewableEntityType;
@@ -499,3 +499,83 @@ export const CMS_CACHE_HEADERS = {
     Expires: '0',
   },
 } as const;
+
+// ------------------------------------------------------------------------------
+// 7. Módulo de Alianzas (`public.cms_alliances` y `public.cms_public_alliances` — CMS-23)
+// ------------------------------------------------------------------------------
+
+/** Límites oficiales de calibración visual del marquee de Alianzas (CMS-5 / CMS-23) */
+export const CMS_ALLIANCE_SCALE_LIMITS = {
+  MIN: 0.5,
+  MAX: 3.5,
+  DEFAULT: 1.0,
+  STEP: 0.05,
+} as const;
+
+export const CMS_ALLIANCE_BRIGHTNESS_LIMITS = {
+  MIN: 50,
+  MAX: 300,
+  DEFAULT: 200,
+  STEP: 5,
+} as const;
+
+/** Registro completo en `public.cms_alliances` */
+export interface CmsAlliance {
+  id: string;
+  slug: string;
+  name: string;
+  logo_url: string;
+  website_url: string | null;
+  logo_scale: number;
+  logo_brightness: number;
+  display_order: number;
+  is_active: boolean;
+  status: CmsContentStatus;
+  created_by: string | null;
+  reviewed_by: string | null;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type CmsAllianceRow = CmsAlliance;
+
+/** Vista pública `public.cms_public_alliances` (`status = 'published' AND is_active = true`) */
+export interface CmsPublicAlliance {
+  id: string;
+  slug: string;
+  name: string;
+  logo_url: string;
+  website_url: string | null;
+  logo_scale: number;
+  logo_brightness: number;
+  display_order: number;
+  published_at: string | null;
+}
+
+export interface CmsAllianceCreateInput {
+  slug: string;
+  name: string;
+  logo_url: string;
+  website_url: string | null;
+  logo_scale: number;
+  logo_brightness: number;
+  display_order: number;
+  is_active: boolean;
+  status: CmsContentStatus;
+}
+
+export type CmsAllianceUpdateInput = Partial<Omit<CmsAllianceCreateInput, 'status'>>;
+
+export interface CmsAllianceStatusTransitionInput {
+  status: CmsContentStatus;
+  review_comment?: string;
+}
+
+export interface CmsAllianceFilters {
+  status?: CmsContentStatus;
+  is_active?: boolean;
+  search?: string;
+  page: number;
+  pageSize: number;
+}

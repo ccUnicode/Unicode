@@ -12,6 +12,7 @@ export const CMS_PROTECTED_VIEW_PREFIXES = [
   '/admin/dashboard',
   '/admin/events',
   '/admin/call',
+  '/admin/alliances',
 ] as const;
 
 export function isProtectedCmsViewPath(pathname: string): boolean {

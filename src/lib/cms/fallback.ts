@@ -3,6 +3,7 @@ import {
   type CmsCallPublicSettings,
   type CmsEvent,
   type CmsEventCategory,
+  type CmsPublicAlliance,
 } from '../../types/cms';
 import { upcomingEvents, completedEvents } from '../../data/events';
 
@@ -141,6 +142,83 @@ export function getCallConfigFallback(): CmsCallPublicSettings {
     ],
     registrationUrl: '/postular',
   };
+}
+
+/**
+ * Respaldo estático de organizaciones aliadas para el carrusel del Home (`alliances.astro`)
+ * ante ausencia de variables `.env` o indisponibilidad temporal de Supabase.
+ * Preserva exactamente los factores de normalización visual originales (`logo_scale` y `logo_brightness`).
+ */
+export function getAlliancesFallback(): CmsPublicAlliance[] {
+  const fallbackItems: ReadonlyArray<{
+    slug: string;
+    name: string;
+    file: string;
+    scale: number;
+    brightness: number;
+  }> = [
+    {
+      slug: 'centro-cultural-de-ciberseguridad',
+      name: 'Centro Cultural de Ciberseguridad',
+      file: 'centro-cultural-de-ciberseguridad.png',
+      scale: 1.0,
+      brightness: 200,
+    },
+    {
+      slug: 'cibersec-uni',
+      name: 'Cibersec UNI',
+      file: 'cibersec-uni.png',
+      scale: 1.8,
+      brightness: 200,
+    },
+    {
+      slug: 'data-science-research-peru',
+      name: 'Data Science Research Peru',
+      file: 'data-science-research-peru.png',
+      scale: 0.85,
+      brightness: 200,
+    },
+    {
+      slug: 'iahe-uni',
+      name: 'IAHE UNI',
+      file: 'iahe-uni.jpeg',
+      scale: 1.0,
+      brightness: 200,
+    },
+    {
+      slug: 'ieee-computer-society-upc',
+      name: 'IEEE Computer Society UPC',
+      file: 'ieee-computer-society-upc.png',
+      scale: 1.0,
+      brightness: 200,
+    },
+    {
+      slug: 'innova-unmsm',
+      name: 'Innova UNMSM',
+      file: 'innova-unmsm.jpeg',
+      scale: 1.0,
+      brightness: 200,
+    },
+    {
+      slug: 'lead-utp',
+      name: 'Lead UTP',
+      file: 'lead-utp.jpg',
+      scale: 2.8,
+      brightness: 250,
+    },
+  ];
+
+  return fallbackItems.map((item, index) => ({
+    id: `fallback-alliance-${index + 1}`,
+    slug: item.slug,
+    name: item.name,
+    logo_url: `/alliance-logos/${item.file}`,
+    website_url: null,
+    logo_scale: item.scale,
+    logo_brightness: item.brightness,
+    display_order: index + 1,
+    published_at: null,
+  }));
 }
 
 /**

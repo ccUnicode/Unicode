@@ -7,6 +7,7 @@ export const CMS_CACHE_TAGS = {
   EVENTS: 'cms:events',
   CALL_CONFIG: 'cms:call-config',
   HOME_NEWS: 'cms:home-news',
+  ALLIANCES: 'cms:alliances',
   ALL: 'cms:all',
 } as const;
 

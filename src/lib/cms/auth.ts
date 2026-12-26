@@ -41,6 +41,7 @@ const CMS_ALLOWED_REDIRECT_PREFIXES = [
   '/admin/dashboard',
   '/admin/events',
   '/admin/call',
+  '/admin/alliances',
 ] as const;
 
 /**
