@@ -1,5 +1,5 @@
 ---
-import { getCmsUserDisplayMeta } from '../../lib/cms/navigation';
+import { getCmsNavItemById, getCmsUserDisplayMeta } from '../../lib/cms/navigation';
 import type { CmsSessionUser } from '../../types/cms';
 
 interface Props {
@@ -11,6 +11,7 @@ interface Props {
 
 const { user, title, subtitle, pendingCount = 0 } = Astro.props;
 const meta = getCmsUserDisplayMeta(user);
+const pendingNav = getCmsNavItemById('pending');
 const userInitials = user.email.slice(0, 2).toUpperCase();
 ---
 
@@ -48,14 +49,25 @@ const userInitials = user.email.slice(0, 2).toUpperCase();
 
     {
       meta.canPublishDirect && pendingCount > 0 && (
-        <a
-          href="/admin/cms/pending"
-          title="Ir a bandeja de pendientes de aprobación"
-          class="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 transition-colors"
-        >
-          <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" aria-hidden="true"></span>
-          <span>{pendingCount} pendiente{pendingCount === 1 ? '' : 's'}</span>
-        </a>
+        pendingNav?.available ? (
+          <a
+            href={pendingNav.href}
+            title="Ir a bandeja de pendientes de aprobación"
+            class="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 transition-colors"
+          >
+            <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" aria-hidden="true"></span>
+            <span>{pendingCount} pendiente{pendingCount === 1 ? '' : 's'}</span>
+          </a>
+        ) : (
+          <span
+            aria-disabled="true"
+            title="Bandeja de pendientes disponible próximamente"
+            class="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-300/80 border border-amber-500/25 cursor-not-allowed select-none"
+          >
+            <span class="w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true"></span>
+            <span>{pendingCount} pendiente{pendingCount === 1 ? '' : 's'}</span>
+          </span>
+        )
       )
     }
 

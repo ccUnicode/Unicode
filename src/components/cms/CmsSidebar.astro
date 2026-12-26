@@ -104,37 +104,62 @@ const iconPaths: Record<CmsModuleId, string> = {
           </h3>
           <ul class="space-y-1">
             {section.items.map((item) => {
-              const active = isCmsRouteActive(currentPath, item.href, item.exact);
+              const active = item.available && isCmsRouteActive(currentPath, item.href, item.exact);
               return (
                 <li>
-                  <a
-                    href={item.href}
-                    aria-current={active ? 'page' : undefined}
-                    class={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150 ${
-                      active
-                        ? 'bg-unicode/10 text-unicode border border-unicode/30 shadow-unicode-sm font-semibold'
-                        : 'text-zinc-400 hover:text-white hover:bg-zinc-900 border border-transparent'
-                    }`}
-                  >
-                    <span class="flex items-center gap-2.5 min-w-0">
-                      <svg
-                        class={`w-4 h-4 shrink-0 ${active ? 'text-unicode' : 'text-zinc-500'}`}
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                        aria-hidden="true"
-                      >
-                        <path stroke-linecap="round" stroke-linejoin="round" d={iconPaths[item.id]} />
-                      </svg>
-                      <span class="truncate">{item.label}</span>
-                    </span>
-                    {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
-                      <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
-                        {item.badgeCount}
+                  {item.available ? (
+                    <a
+                      href={item.href}
+                      aria-current={active ? 'page' : undefined}
+                      class={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150 ${
+                        active
+                          ? 'bg-unicode/10 text-unicode border border-unicode/30 shadow-unicode-sm font-semibold'
+                          : 'text-zinc-400 hover:text-white hover:bg-zinc-900 border border-transparent'
+                      }`}
+                    >
+                      <span class="flex items-center gap-2.5 min-w-0">
+                        <svg
+                          class={`w-4 h-4 shrink-0 ${active ? 'text-unicode' : 'text-zinc-500'}`}
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          aria-hidden="true"
+                        >
+                          <path stroke-linecap="round" stroke-linejoin="round" d={iconPaths[item.id]} />
+                        </svg>
+                        <span class="truncate">{item.label}</span>
                       </span>
-                    )}
-                  </a>
+                      {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+                          {item.badgeCount}
+                        </span>
+                      )}
+                    </a>
+                  ) : (
+                    <span
+                      aria-disabled="true"
+                      title={`${item.label} (módulo pendiente de habilitación)`}
+                      class="flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-zinc-600 border border-transparent select-none cursor-not-allowed"
+                    >
+                      <span class="flex items-center gap-2.5 min-w-0">
+                        <svg
+                          class="w-4 h-4 shrink-0 text-zinc-700"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          aria-hidden="true"
+                        >
+                          <path stroke-linecap="round" stroke-linejoin="round" d={iconPaths[item.id]} />
+                        </svg>
+                        <span class="truncate">{item.label}</span>
+                      </span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-zinc-900 text-zinc-500 border border-zinc-800 shrink-0">
+                        Pronto
+                      </span>
+                    </span>
+                  )}
                 </li>
               );
             })}

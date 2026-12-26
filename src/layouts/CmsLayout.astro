@@ -53,6 +53,36 @@ const currentPath = Astro.url.pathname;
               <slot name="header-actions" slot="actions" />
             </CmsHeader>
 
+            <div
+              id="cms-logout-error"
+              role="alert"
+              aria-live="assertive"
+              class="hidden max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4"
+            >
+              <div class="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs sm:text-sm text-red-200 flex flex-wrap items-center justify-between gap-3">
+                <span id="cms-logout-error-text">
+                  No se pudo cerrar la sesión. Inténtalo nuevamente.
+                </span>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    data-cms-logout-retry
+                    class="px-3.5 py-1.5 rounded-full bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-100 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Reintentar cierre
+                  </button>
+                  <button
+                    type="button"
+                    data-cms-logout-dismiss
+                    aria-label="Cerrar aviso"
+                    class="p-1 text-red-300 hover:text-white transition-colors cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <main class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
               <slot />
             </main>
@@ -77,62 +107,10 @@ const currentPath = Astro.url.pathname;
     }
 
     <script>
-      function setupCmsShell() {
-        const sidebar = document.getElementById('cms-sidebar');
-        const backdrop = document.getElementById('cms-sidebar-backdrop');
-        const openBtn = document.querySelector<HTMLButtonElement>('[data-cms-sidebar-open]');
-        const closeBtns = document.querySelectorAll<HTMLButtonElement>('[data-cms-sidebar-close]');
-
-        const setSidebarOpen = (open: boolean) => {
-          if (!sidebar || !backdrop) return;
-          sidebar.classList.toggle('-translate-x-full', !open);
-          backdrop.classList.toggle('hidden', !open);
-          openBtn?.setAttribute('aria-expanded', String(open));
-          document.body.style.overflow = open ? 'hidden' : '';
-        };
-
-        if (openBtn && openBtn.dataset.cmsBound !== 'true') {
-          openBtn.dataset.cmsBound = 'true';
-          openBtn.addEventListener('click', () => setSidebarOpen(true));
-        }
-
-        closeBtns.forEach((btn) => {
-          if (btn.dataset.cmsBound === 'true') return;
-          btn.dataset.cmsBound = 'true';
-          btn.addEventListener('click', () => setSidebarOpen(false));
-        });
-
-        if (backdrop && backdrop.dataset.cmsBound !== 'true') {
-          backdrop.dataset.cmsBound = 'true';
-          backdrop.addEventListener('click', () => setSidebarOpen(false));
-        }
-
-        if (document.documentElement.dataset.cmsEscBound !== 'true') {
-          document.documentElement.dataset.cmsEscBound = 'true';
-          document.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape') {
-              setSidebarOpen(false);
-            }
-          });
-        }
-
-        document.querySelectorAll<HTMLButtonElement>('[data-cms-logout]').forEach((btn) => {
-          if (btn.dataset.cmsBound === 'true') return;
-          btn.dataset.cmsBound = 'true';
-
-          btn.addEventListener('click', async () => {
-            btn.disabled = true;
-            try {
-              await fetch('/api/cms/auth/logout', { method: 'POST' });
-            } finally {
-              window.location.href = '/admin/login';
-            }
-          });
-        });
-      }
+      import { setupCmsShell } from '../scripts/cms-shell';
 
       setupCmsShell();
-      document.addEventListener('astro:page-load', setupCmsShell);
+      document.addEventListener('astro:page-load', () => setupCmsShell());
     </script>
   </body>
 </html>

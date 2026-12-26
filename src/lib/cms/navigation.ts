@@ -26,6 +26,7 @@ export interface CmsNavItem {
   href: string;
   section: CmsNavSectionId;
   exact?: boolean;
+  available: boolean;
   badgeCount?: number;
 }
 
@@ -84,19 +85,23 @@ export const CMS_STATUS_UI_CONFIG: Record<CmsEditorialStatus, CmsStatusBadgeMeta
   },
 };
 
-const CMS_BASE_NAV_ITEMS: readonly CmsNavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', href: '/admin/cms', section: 'main', exact: true },
-  { id: 'events', label: 'Eventos', href: '/admin/events', section: 'main' },
-  { id: 'projects', label: 'Proyectos', href: '/admin/projects', section: 'main' },
-  { id: 'call', label: 'Convocatoria', href: '/admin/call', section: 'main' },
-  { id: 'news', label: 'Novedades Home', href: '/admin/news', section: 'main' },
-  { id: 'alliances', label: 'Alianzas', href: '/admin/alliances', section: 'main' },
-  { id: 'institutional', label: 'Cifras y Directiva', href: '/admin/institutional', section: 'main' },
-  { id: 'pending', label: 'Pendientes de Aprobación', href: '/admin/cms/pending', section: 'supervision' },
-  { id: 'audit', label: 'Auditoría Logs', href: '/admin/cms/audit', section: 'supervision' },
-  { id: 'permissions', label: 'Permisos RBAC', href: '/admin/permissions', section: 'settings' },
-  { id: 'recruitment', label: 'Postulaciones (/admin)', href: '/admin', section: 'settings', exact: true },
+export const CMS_BASE_NAV_ITEMS: readonly CmsNavItem[] = [
+  { id: 'dashboard', label: 'Dashboard', href: '/admin/cms', section: 'main', exact: true, available: true },
+  { id: 'events', label: 'Eventos', href: '/admin/events', section: 'main', available: false },
+  { id: 'projects', label: 'Proyectos', href: '/admin/projects', section: 'main', available: false },
+  { id: 'call', label: 'Convocatoria', href: '/admin/call', section: 'main', available: false },
+  { id: 'news', label: 'Novedades Home', href: '/admin/news', section: 'main', available: false },
+  { id: 'alliances', label: 'Alianzas', href: '/admin/alliances', section: 'main', available: false },
+  { id: 'institutional', label: 'Cifras y Directiva', href: '/admin/institutional', section: 'main', available: false },
+  { id: 'pending', label: 'Pendientes de Aprobación', href: '/admin/cms/reviews', section: 'supervision', available: false },
+  { id: 'audit', label: 'Auditoría Logs', href: '/admin/cms/audit', section: 'supervision', available: false },
+  { id: 'permissions', label: 'Permisos RBAC', href: '/admin/permissions', section: 'settings', available: false },
+  { id: 'recruitment', label: 'Postulaciones (/admin)', href: '/admin', section: 'settings', exact: true, available: true },
 ];
+
+export function getCmsNavItemById(moduleId: CmsModuleId): CmsNavItem | undefined {
+  return CMS_BASE_NAV_ITEMS.find((item) => item.id === moduleId);
+}
 
 const CMS_SECTION_TITLES: Record<CmsNavSectionId, string> = {
   main: 'Panel Principal',
