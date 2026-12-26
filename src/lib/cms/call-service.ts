@@ -6,6 +6,14 @@ import type {
   UpdateCmsCallPublicSettingsInput,
   CmsSessionUser,
 } from '../../types/cms';
+import {
+  mapAreaProfilesToRequirements,
+  mapStageDatesToScheduleStages,
+  resolveSafeCallRegistrationUrl,
+  type RawRecruitmentApplicationLinks,
+  type RawRecruitmentAreaProfile,
+  type RawRecruitmentStageDate,
+} from './call-public';
 import { getCallConfigFallback } from './fallback';
 
 /**
@@ -29,11 +37,13 @@ export class CmsCallServiceError extends Error {
 }
 
 /**
- * Normaliza y combina los datos de `recruitment_config.settings` con el nodo `publicCall`,
- * garantizando una estructura completa de tipo `CmsCallPublicSettings`.
+ * Normaliza y combina los datos de `recruitment_config.settings` (`stageDates`,
+ * `areaProfiles` publicados, `applicationLinks` y `publicCall`), garantizando una
+ * estructura completa de tipo `CmsCallPublicSettings` sin exponer propuestas pendientes.
  */
 export function normalizeCallPublicSettings(
-  rawSettings: Record<string, unknown> | null | undefined
+  rawSettings: Record<string, unknown> | null | undefined,
+  nowMs = Date.now(),
 ): CmsCallPublicSettings {
   const fallback = getCallConfigFallback();
   if (!rawSettings) {
@@ -44,29 +54,57 @@ export function normalizeCallPublicSettings(
     ? rawSettings.publicCall
     : {}) as Record<string, unknown>;
 
-  // Extraer etapas del cronograma
+  const rawAreas = Array.isArray(rawSettings.areas)
+    ? (rawSettings.areas as Array<{ id: string; name?: string; enabled?: boolean }>)
+    : [];
+
+  // 1. Etapas del cronograma: priorizar `stageDates` guardado por el panel CMS-16 (#192)
   let scheduleStages: CmsCallScheduleStage[] = fallback.scheduleStages;
-  if (Array.isArray(publicCall.scheduleStages) && publicCall.scheduleStages.length > 0) {
+  if (Array.isArray(rawSettings.stageDates)) {
+    scheduleStages = mapStageDatesToScheduleStages(
+      rawSettings.stageDates as RawRecruitmentStageDate[],
+      nowMs,
+    );
+  } else if (Array.isArray(publicCall.scheduleStages) && publicCall.scheduleStages.length > 0) {
     scheduleStages = publicCall.scheduleStages as CmsCallScheduleStage[];
   }
 
-  // Extraer requisitos por área
+  // 2. Perfiles y requisitos por área: priorizar `areaProfiles` publicados de CMS-16 (#192)
+  //    ignorando cualquier `proposal` pendiente de revisión
   let areaRequirements: CmsCallAreaRequirement[] = fallback.areaRequirements;
-  if (Array.isArray(publicCall.areaRequirements) && publicCall.areaRequirements.length > 0) {
-    areaRequirements = publicCall.areaRequirements as CmsCallAreaRequirement[];
-  } else if (Array.isArray(rawSettings.areas)) {
-    // Si no hay requisitos personalizados en publicCall, mapear las áreas habilitadas de recruitment_config
-    areaRequirements = (rawSettings.areas as Array<{ id: string; name?: string; enabled?: boolean }>).map(
-      (area) => ({
-        areaId: area.id as any,
-        name: area.name || area.id,
-        description: `Área de ${area.name || area.id} en UNICODE.`,
-        requirements: ['Compromiso semanal de 6 horas', 'Interés en formación continua'],
-        profiles: ['Miembro General', 'Practicante'],
-        enabled: Boolean(area.enabled),
-      })
+  if (
+    rawSettings.areaProfiles &&
+    typeof rawSettings.areaProfiles === 'object' &&
+    !Array.isArray(rawSettings.areaProfiles)
+  ) {
+    areaRequirements = mapAreaProfilesToRequirements(
+      rawSettings.areaProfiles as Record<string, RawRecruitmentAreaProfile | undefined>,
+      rawAreas,
     );
+  } else if (Array.isArray(publicCall.areaRequirements) && publicCall.areaRequirements.length > 0) {
+    areaRequirements = publicCall.areaRequirements as CmsCallAreaRequirement[];
+  } else if (rawAreas.length > 0) {
+    areaRequirements = rawAreas.map((area) => ({
+      areaId: area.id as CmsCallAreaRequirement['areaId'],
+      name: area.name || area.id,
+      description: `Área de ${area.name || area.id} en UNICODE.`,
+      requirements: ['Compromiso semanal de 6 horas', 'Interés en formación continua'],
+      profiles: ['Miembro General', 'Practicante'],
+      enabled: Boolean(area.enabled),
+    }));
   }
+
+  const links =
+    rawSettings.applicationLinks && typeof rawSettings.applicationLinks === 'object'
+      ? (rawSettings.applicationLinks as RawRecruitmentApplicationLinks)
+      : null;
+
+  const registrationUrl = resolveSafeCallRegistrationUrl(
+    links?.externalFormUrl,
+    typeof publicCall.registrationUrl === 'string' ? publicCall.registrationUrl : undefined,
+    links?.applicationFormPath,
+    fallback.registrationUrl,
+  );
 
   return {
     enabled: typeof rawSettings.enabled === 'boolean' ? rawSettings.enabled : fallback.enabled,
@@ -81,10 +119,7 @@ export function normalizeCallPublicSettings(
     extensionAt: typeof rawSettings.extensionAt === 'string' ? rawSettings.extensionAt : null,
     scheduleStages,
     areaRequirements,
-    registrationUrl:
-      typeof publicCall.registrationUrl === 'string'
-        ? publicCall.registrationUrl
-        : fallback.registrationUrl,
+    registrationUrl,
     bannerImageUrl:
       typeof publicCall.bannerImageUrl === 'string' ? publicCall.bannerImageUrl : null,
   };

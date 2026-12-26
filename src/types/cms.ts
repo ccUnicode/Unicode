@@ -179,6 +179,8 @@ export interface CmsCallAreaRequirement {
   name: string;
   description: string;
   requirements: string[];
+  weValue?: string[];
+  whatYouWin?: string[];
   profiles: string[];
   quota?: number | null;
   enabled: boolean;

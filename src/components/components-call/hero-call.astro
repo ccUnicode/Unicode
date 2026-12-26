@@ -6,6 +6,8 @@
  *
  * @component
  */
+import { resolveHeroCallPresentation } from "../../lib/cms/call-public";
+
 interface Props {
   recruitment: {
     available: boolean;
@@ -23,13 +25,23 @@ interface Props {
   subtitle?: string | null;
   heroDescription?: string | null;
   bannerImageUrl?: string | null;
+  registrationUrl?: string | null;
 }
-const { recruitment, subtitle, heroDescription, bannerImageUrl } = Astro.props;
-const IS_CALL_OPEN = recruitment.available;
+const { recruitment, subtitle, heroDescription, bannerImageUrl, registrationUrl } = Astro.props;
+const hero = resolveHeroCallPresentation({
+  recruitment,
+  subtitle,
+  heroDescription,
+  bannerImageUrl,
+  registrationUrl,
+});
+const ctaHref = hero.ctaHref;
+const isExternalCta = hero.isExternalCta;
+const IS_CALL_OPEN = hero.isCallOpen;
 // Enabled in the admin panel with a future opening date: count down instead of "Próximamente".
 const opensAt = recruitment.config.opensAt ? Date.parse(recruitment.config.opensAt) : NaN;
-const IS_UPCOMING = !IS_CALL_OPEN && recruitment.config.enabled && recruitment.deploymentReady !== false && opensAt > Date.now();
-const SHOW_AREAS = IS_CALL_OPEN || IS_UPCOMING;
+const IS_UPCOMING = hero.isUpcoming;
+const SHOW_AREAS = hero.showAreas;
 const opensTime = IS_UPCOMING ? new Intl.DateTimeFormat("es-PE", { timeZone: "America/Lima", hour: "numeric", minute: "2-digit" }).format(opensAt) : "";
 const rawClosesAt = recruitment.config.extensionAt || recruitment.config.closesAt;
 const closesAt = rawClosesAt ? Date.parse(rawClosesAt) : NaN;
@@ -55,7 +67,7 @@ const areas: Area[] = [
 >
   <div class="absolute inset-0 z-0">
     <img
-      src={bannerImageUrl || "/convocatoria-hero.webp"}
+      src={hero.bannerImageUrl}
       alt="Evento UNICODE"
       class="w-full h-full object-cover"
       loading="eager"
@@ -87,16 +99,29 @@ const areas: Area[] = [
       </h1>
     )}
     
-    <p class="text-zinc-400 text-xs md:text-sm font-semibold tracking-widest uppercase mb-6 md:mb-8">
-      {SHOW_AREAS ? recruitment.config.title : (subtitle || "Proceso de Selección UNICODE")}
-    </p>
+    {SHOW_AREAS ? (
+      <div class="mb-6 md:mb-8 space-y-1.5">
+        <p class="text-zinc-300 text-xs md:text-sm font-semibold tracking-widest uppercase">
+          {hero.titleLine}
+        </p>
+        {hero.subtitleLine && (
+          <p class="text-unicode/90 text-xs md:text-sm font-medium tracking-wider">
+            {hero.subtitleLine}
+          </p>
+        )}
+      </div>
+    ) : (
+      <p class="text-zinc-400 text-xs md:text-sm font-semibold tracking-widest uppercase mb-6 md:mb-8">
+        {hero.titleLine}
+      </p>
+    )}
 
     {IS_CALL_OPEN ? (
       <>
         <p
           class="text-zinc-300 text-sm md:text-base max-w-xl mx-auto mb-6 leading-relaxed"
         >
-          {heroDescription || "Encuentra el área donde puedes aportar a UNICODE. Completa tus datos y responde cuatro preguntas en un video de hasta 3 minutos y medio."}
+          {hero.heroDescription}
         </p>
         {HAS_CLOSING_COUNTDOWN && (
           <div id="call-closing-countdown" data-closes-at={new Date(closesAt).toISOString()} class:list={["mb-8 w-full max-w-lg mx-auto", { hidden: closesAt - Date.now() > 86_400_000 }]}>
@@ -238,7 +263,9 @@ const areas: Area[] = [
 
     {IS_CALL_OPEN ? (
       <a
-        href="/postular"
+        href={ctaHref}
+        target={isExternalCta ? "_blank" : undefined}
+        rel={isExternalCta ? "noopener noreferrer" : undefined}
         class="inline-block px-10 py-3.5 bg-unicode hover:bg-unicode-light text-black font-bold rounded-full transition-all duration-300 text-base shadow-unicode hover:shadow-unicode-lg transform hover:-translate-y-1"
       >
         Postula a UNICODE
