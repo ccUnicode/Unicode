@@ -173,6 +173,8 @@ export interface SubmitCmsEventFormParams {
   pendingFile?: File | null;
   fetchImpl?: typeof fetch;
   onUploadStatus?: (message: string) => void;
+  onBannerUploaded?: (uploadedUrl: string) => void;
+  onEventPersisted?: (persisted: SubmitCmsEventFormResult) => void;
 }
 
 export interface SubmitCmsEventFormResult {
@@ -182,8 +184,9 @@ export interface SubmitCmsEventFormResult {
 
 /**
  * Envía el formulario de evento: sube el banner si hay un archivo pendiente,
- * guarda los campos vía POST/PATCH y aplica el cambio de estado editorial
- * cuando el estado actual difiere del objetivo (incluyendo publicar -> borrador).
+ * guarda los campos vía POST/PATCH, notifica inmediatamente el ID persistido
+ * para que un reintento no duplique el evento si falla el cambio de estado, y
+ * aplica la transición editorial cuando el estado actual difiere del objetivo.
  */
 export async function submitCmsEventForm({
   values,
@@ -192,6 +195,8 @@ export async function submitCmsEventForm({
   pendingFile,
   fetchImpl = fetch,
   onUploadStatus,
+  onBannerUploaded,
+  onEventPersisted,
 }: SubmitCmsEventFormParams): Promise<SubmitCmsEventFormResult> {
   const nextValues: CmsEventFormValues = { ...values };
   let uploadedUrl: string | null = null;
@@ -200,6 +205,7 @@ export async function submitCmsEventForm({
     onUploadStatus?.('Subiendo imagen a Supabase Storage...');
     uploadedUrl = await uploadEventBannerFile(pendingFile, nextValues.areaScope, fetchImpl);
     nextValues.thumbnailUrl = uploadedUrl;
+    onBannerUploaded?.(uploadedUrl);
     onUploadStatus?.('Imagen subida correctamente.');
   }
 
@@ -219,6 +225,7 @@ export async function submitCmsEventForm({
   }
 
   let savedEvent = saveJson.data as CmsEventViewModel;
+  onEventPersisted?.({ event: savedEvent, uploadedUrl });
 
   if (savedEvent.status !== targetAction) {
     const statusRes = await fetchImpl(`/api/cms/events/${savedEvent.id}/status`, {
@@ -388,6 +395,17 @@ export function initCmsEventForm(): void {
             uploadStatus.textContent = message;
             uploadStatus.classList.remove('hidden');
           }
+        },
+        onBannerUploaded: (url) => {
+          setInputValue('event-thumbnail-url', url);
+          updateThumbnailPreview(url);
+          pendingFile = null;
+        },
+        onEventPersisted: ({ event: persistedEvent }) => {
+          currentEventId = persistedEvent.id;
+          slugEditedManually = true;
+          renderStatusBadge(persistedEvent.status);
+          syncFormActions(persistedEvent.status, persistedEvent.area_scope as CmsAreaScope);
         },
       });
 

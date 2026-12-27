@@ -76,7 +76,7 @@ El módulo CMS implementa una máquina de estados centralizada en `src/lib/cms/e
 
 | Estado Origen | Estado Destino | Roles Autorizados | Acción en `cms_audit_logs` | Reglas y Efectos Colaterales |
 | :--- | :--- | :--- | :--- | :--- |
-| `draft` | `pending_review` | `delegate`, `director`, `dcc`, `admin` | `submit_review` | Opción voluntaria: pasa a la bandeja `/admin/cms/reviews` filtrada por `area_scope`. |
+| `draft` | `pending_review` | `delegate`, `director`, `dcc`, `admin` | `submit_review` | Opción voluntaria: pasa a la bandeja `/admin/reviews` filtrada por `area_scope`. |
 | `draft` | `published` | `delegate` (su área), `director`, `dcc`, `admin` | `approve_publish` | Publicación en 1 paso: asigna `reviewed_by = actor.userId`, `published_at = now()` (si es nulo) y registra `actor_id`/`actor_email` en `cms_audit_logs`. |
 | `draft` | `archived` | `delegate` (su área), `director`, `dcc`, `admin` | `archive` | Oculta el borrador de las vistas activas. |
 | `pending_review` | `published` | `director`, `dcc`, `admin` | `approve_publish` | Aprobación en 1 clic desde `/api/cms/review-queue/:id/decision`: asigna `reviewed_by` y `published_at`. |

@@ -7,6 +7,10 @@ const cmsMigrationSql = await readFile(
   new URL('../supabase/migrations/20261122_cms_core.sql', import.meta.url),
   'utf8',
 );
+const cmsStorageBucketsSql = await readFile(
+  new URL('../supabase/migrations/20261126_cms_storage_buckets.sql', import.meta.url),
+  'utf8',
+);
 
 const USERS = {
   admin: {
@@ -45,6 +49,7 @@ async function createCmsDb(t) {
     CREATE ROLE service_role BYPASSRLS;
   `);
   await db.exec(cmsMigrationSql);
+  await db.exec(cmsStorageBucketsSql);
 
   for (const user of Object.values(USERS)) {
     await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [user.id, user.email]);
@@ -759,4 +764,67 @@ test('RPC suppression avoids duplicate audit rows when service_role carries a su
       source: 'direct_table_write',
     },
   ]);
+});
+
+test('storage buckets migration provisions all 4 CMS buckets and enforces area_scope RLS on storage.objects', async (t) => {
+  const db = await createCmsDb(t);
+
+  const buckets = await db.query(
+    `SELECT id, public, file_size_limit::int AS file_size_limit, allowed_mime_types
+     FROM storage.buckets
+     ORDER BY id ASC`,
+  );
+  assert.deepEqual(buckets.rows, [
+    {
+      id: 'alliances-logos',
+      public: true,
+      file_size_limit: 2097152,
+      allowed_mime_types: ['image/webp', 'image/png'],
+    },
+    {
+      id: 'events-media',
+      public: true,
+      file_size_limit: 5242880,
+      allowed_mime_types: ['image/webp', 'image/png'],
+    },
+    {
+      id: 'institutional-media',
+      public: true,
+      file_size_limit: 5242880,
+      allowed_mime_types: ['image/webp', 'image/png'],
+    },
+    {
+      id: 'projects-media',
+      public: true,
+      file_size_limit: 5242880,
+      allowed_mime_types: ['image/webp', 'image/png'],
+    },
+  ]);
+
+  // Delegado ID puede subir bajo ID/ y queda bloqueado bajo ACD/
+  await asAuthenticated(db, USERS.delegateId.id);
+  const inserted = await db.query(
+    `INSERT INTO storage.objects (bucket_id, name, metadata)
+     VALUES ('events-media', 'ID/banner.webp', '{"mimetype":"image/webp"}'::jsonb)
+     RETURNING bucket_id, name`,
+  );
+  assert.deepEqual(inserted.rows[0], { bucket_id: 'events-media', name: 'ID/banner.webp' });
+
+  await assert.rejects(
+    () =>
+      db.query(
+        `INSERT INTO storage.objects (bucket_id, name, metadata)
+         VALUES ('events-media', 'ACD/banner.webp', '{"mimetype":"image/webp"}'::jsonb)`,
+      ),
+    /row-level security/,
+  );
+  await resetSession(db);
+
+  // Lectura pública (anon) puede ver el banner subido
+  await db.exec('SET ROLE anon;');
+  const publicRead = await db.query(
+    "SELECT name FROM storage.objects WHERE bucket_id = 'events-media' AND name = 'ID/banner.webp'",
+  );
+  assert.equal(publicRead.rows.length, 1);
+  await resetSession(db);
 });

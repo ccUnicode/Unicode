@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
 import { createServer } from 'vite';
 
@@ -137,10 +138,31 @@ test('RRPP and GTH delegates unlock only their domain-specific modules', () => {
 });
 
 test('isCmsRouteActive respects exact and prefix matching safely', () => {
-  assert.equal(navModule.isCmsRouteActive('/admin/cms', '/admin/cms', true), true);
-  assert.equal(navModule.isCmsRouteActive('/admin/cms/pending', '/admin/cms', true), false);
+  assert.equal(navModule.isCmsRouteActive('/admin/dashboard', '/admin/dashboard', true), true);
+  assert.equal(navModule.isCmsRouteActive('/admin/reviews', '/admin/dashboard', true), false);
+  assert.equal(navModule.isCmsRouteActive('/admin/reviews', '/admin/reviews'), true);
   assert.equal(navModule.isCmsRouteActive('/admin/events/new', '/admin/events'), true);
   assert.equal(navModule.isCmsRouteActive('/admin/events-archive', '/admin/events'), false);
+});
+
+test('navigation, sidebar, header, dashboard, and reviews use routes without /cms', async () => {
+  const sections = navModule.getCmsNavigationSections(adminUser, { pendingCount: 2 });
+  const items = sections.flatMap((section) => section.items);
+
+  assert.equal(items.find((item) => item.id === 'dashboard')?.href, '/admin/dashboard');
+  assert.equal(items.find((item) => item.id === 'pending')?.href, '/admin/reviews');
+  assert.equal(items.find((item) => item.id === 'audit')?.href, '/admin/reviews#audit-history');
+  assert.ok(items.every((item) => !item.href.includes('/admin/cms')));
+
+  for (const relPath of [
+    '../src/components/cms/CmsSidebar.astro',
+    '../src/components/cms/CmsHeader.astro',
+    '../src/pages/admin/dashboard.astro',
+    '../src/pages/admin/reviews.astro',
+  ]) {
+    const source = await readFile(new URL(relPath, import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /\/admin\/cms/);
+  }
 });
 
 test('getCmsUserDisplayMeta returns accurate labels and workflow descriptions', () => {

@@ -302,7 +302,7 @@ Obtiene los parámetros públicos de la vista `/call` desde `recruitment_config.
 Actualiza atómicamente los parámetros públicos de Convocatoria con control de concurrencia optimista (`expectedRevision` → `409 Conflict` si difiere) y auditoría en `recruitment_config_events`.
 
 ### 6.4. `POST /api/cms/media/upload` *(Implementado — CMS-17 / CMS-12)*
-Valida y sube imágenes binarias a Supabase Storage verificando *magic bytes*, límite de tamaño por bucket y control de acceso por `area_scope`.
+Valida y sube imágenes binarias a Supabase Storage verificando *magic bytes*, límite de tamaño por bucket y control de acceso por `area_scope`. Los 4 buckets (`events-media`, `projects-media`, `alliances-logos`, `institutional-media`) y sus políticas RLS se aprovisionan mediante `supabase/migrations/20261126_cms_storage_buckets.sql` (con fallback automático `ensureMediaBucket()` si un bucket falta en una instalación limpia).
 
 *   **Autenticación:** Obligatoria (`resolveCmsActor`, `401`/`403`).
 *   **Cuerpo (`multipart/form-data`):**

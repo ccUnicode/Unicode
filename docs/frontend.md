@@ -117,9 +117,8 @@ La aplicación utiliza enrutamiento basado en archivos físicos dentro del direc
 *   `/projects` -> Repositorio visual y vitrina de proyectos (`projects.astro`).
 *   `/admin` -> Panel de administración y dashboard de postulantes (`admin.astro`).
 *   `/admin/login` -> Inicio de sesión institucional con Supabase Auth (`admin/login.astro`).
-*   `/admin/dashboard` -> Panel principal de aterrizaje del CMS tras iniciar sesión (`admin/dashboard.astro`, coordinado aparte de `/admin` y `/admin/recruitment`).
-*   `/admin/cms` -> Dashboard central protegido del CMS sobre `CmsLayout.astro` (`admin/cms/index.astro`).
-*   `/admin/cms/reviews` -> Bandeja de revisión editorial y auditoría reciente (`admin/cms/reviews.astro`).
+*   `/admin/dashboard` -> Panel principal protegido del CMS sobre `CmsLayout.astro` (`admin/dashboard.astro`, coordinado aparte de `/admin` y `/admin/recruitment`).
+*   `/admin/reviews` -> Bandeja de revisión editorial y auditoría reciente sobre `CmsLayout.astro` (`admin/reviews.astro`).
 *   `/admin/events` -> Listado administrativo de eventos con filtros y acciones editoriales (`admin/events/index.astro`).
 *   `/admin/events/new` -> Creación de eventos del CMS (`admin/events/new.astro`).
 *   `/admin/events/[id]` -> Edición y transición editorial de un evento existente (`admin/events/[id].astro`).

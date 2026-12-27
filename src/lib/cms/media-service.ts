@@ -247,8 +247,59 @@ function resolveStorageClient(customClient?: SupabaseClient): SupabaseClient {
   return getCmsServiceClient();
 }
 
+function isMissingBucketError(error: { message?: string; statusCode?: string | number } | null): boolean {
+  if (!error) return false;
+  const message = error.message ?? '';
+  const statusCode = String(error.statusCode ?? '');
+  return statusCode === '404' || /bucket.*not found|does not exist/i.test(message);
+}
+
+function isBucketAlreadyExistsError(
+  error: { message?: string; statusCode?: string | number } | null,
+): boolean {
+  if (!error) return false;
+  const message = error.message ?? '';
+  const statusCode = String(error.statusCode ?? '');
+  return statusCode === '409' || /already exists|duplicate/i.test(message);
+}
+
+/**
+ * Garantiza que el bucket solicitado exista en Supabase Storage con la
+ * configuración oficial (público, límite de tamaño y MIME types permitidos).
+ */
+export async function ensureMediaBucket(
+  bucket: CmsBucket,
+  client?: SupabaseClient,
+): Promise<void> {
+  const config = CMS_BUCKET_CONFIGS[bucket];
+  if (!config) {
+    throw new CmsError(
+      'validation_error',
+      `El bucket '${bucket}' no está registrado en la configuración del CMS.`,
+      400,
+      { bucket: 'Bucket inválido.' },
+    );
+  }
+
+  const storageClient = resolveStorageClient(client);
+  const { error } = await storageClient.storage.createBucket(bucket, {
+    public: true,
+    fileSizeLimit: config.maxBytes,
+    allowedMimeTypes: [...config.allowedMimeTypes],
+  });
+
+  if (error && !isBucketAlreadyExistsError(error)) {
+    throw new CmsError(
+      'storage_error',
+      `No se pudo crear el bucket '${bucket}' en Supabase Storage: ${error.message}`,
+      502,
+    );
+  }
+}
+
 /**
  * Sube una imagen validada a Supabase Storage y retorna su ruta y URL pública.
+ * Si el bucket aún no existe en una instalación limpia, intenta crearlo y reintenta una vez.
  */
 export async function uploadMedia(options: UploadMediaOptions): Promise<UploadMediaResult> {
   const bytes = await normalizeBinaryData(options.file);
@@ -261,12 +312,24 @@ export async function uploadMedia(options: UploadMediaOptions): Promise<UploadMe
   });
 
   const client = resolveStorageClient(options.client);
-  const { data, error } = await client.storage
+  let { data, error } = await client.storage
     .from(options.bucket)
     .upload(storagePath, bytes, {
       contentType: validation.mimeType,
       upsert: options.upsert ?? false,
     });
+
+  if (error && isMissingBucketError(error)) {
+    await ensureMediaBucket(options.bucket, client);
+    const retry = await client.storage
+      .from(options.bucket)
+      .upload(storagePath, bytes, {
+        contentType: validation.mimeType,
+        upsert: options.upsert ?? false,
+      });
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error || !data) {
     throw new CmsError(
