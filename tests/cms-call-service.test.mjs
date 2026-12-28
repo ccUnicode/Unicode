@@ -340,3 +340,24 @@ test('opening rules use recruitment areas, require expectedRevision and keep the
   );
   assert.deepEqual(grants.rows.map((row) => row.allowed), [false, false, true]);
 });
+
+test('saving the general recruitment config keeps the CMS publicCall settings', async (t) => {
+  const db = await createCallTestDatabase(t);
+  const publicCall = { subtitle: 'Súmate', registrationUrl: 'https://ccunicode.org/postula' };
+  await db.query(
+    `UPDATE recruitment_config SET settings = settings || jsonb_build_object('publicCall', $1::jsonb) WHERE singleton`,
+    [JSON.stringify(publicCall)]
+  );
+
+  const { rows } = await db.query('SELECT settings, revision FROM recruitment_config');
+  // El panel envía la configuración validada, sin publicCall
+  const { publicCall: _ignored, previewKeyHash: _hash, ...general } = rows[0].settings;
+  await db.query('SELECT recruitment_update_config($1::jsonb, $2::text)', [
+    JSON.stringify({ ...general, title: 'Título desde el panel', revision: rows[0].revision }),
+    'panel',
+  ]);
+
+  const saved = (await db.query('SELECT settings FROM recruitment_config')).rows[0].settings;
+  assert.equal(saved.title, 'Título desde el panel');
+  assert.deepEqual(saved.publicCall, publicCall);
+});

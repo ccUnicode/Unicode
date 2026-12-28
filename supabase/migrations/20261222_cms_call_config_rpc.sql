@@ -135,3 +135,23 @@ $$;
 
 REVOKE ALL ON FUNCTION public.recruitment_cms_update_call_config(integer, jsonb, text, text) FROM public, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.recruitment_cms_update_call_config(integer, jsonb, text, text) TO service_role;
+
+-- recruitment_update_config (panel de Convocatoria) reemplaza todo `settings` y su validador no conoce
+-- publicCall. El trigger lo conserva en cualquier escritura que no lo incluya.
+CREATE OR REPLACE FUNCTION public.recruitment_keep_public_call()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF OLD.settings ? 'publicCall' AND NOT NEW.settings ? 'publicCall' THEN
+    NEW.settings := NEW.settings || jsonb_build_object('publicCall', OLD.settings->'publicCall');
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS recruitment_config_keep_public_call ON public.recruitment_config;
+CREATE TRIGGER recruitment_config_keep_public_call
+BEFORE UPDATE ON public.recruitment_config
+FOR EACH ROW EXECUTE FUNCTION public.recruitment_keep_public_call();
