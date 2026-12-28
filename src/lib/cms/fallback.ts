@@ -1,81 +1,99 @@
-import type { CmsEvent, CmsCallPublicSettings } from '../../types/cms';
+import type { CmsEvent, CmsEventCategory, CmsCallPublicSettings } from '../../types/cms';
 import { upcomingEvents, completedEvents } from '../../data/events';
+
+const VALID_EVENT_CATEGORIES = new Set<CmsEventCategory>([
+  'Hackathon',
+  'Workshop',
+  'Charla',
+  'Competencia',
+  'Panel',
+  'Integración',
+  'Social',
+  'Clase',
+  'Summit',
+]);
+
+function normalizeFallbackCategory(raw?: string): CmsEventCategory {
+  if (raw && VALID_EVENT_CATEGORIES.has(raw as CmsEventCategory)) {
+    return raw as CmsEventCategory;
+  }
+  return 'Charla';
+}
 
 /**
  * Genera eventos de respaldo a partir de los datos estáticos de `src/data/events.ts`.
  * Se utiliza ante indisponibilidad temporal de la base de datos para no interrumpir el servicio público.
  */
 export function getEventsFallback(): CmsEvent[] {
+  const nowIso = new Date().toISOString();
+
   const upcoming: CmsEvent[] = upcomingEvents.map((e, index) => ({
     id: e.id || `fallback-upcoming-${index}`,
+    slug: (e.speaker || `upcoming-${index}`).toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     title: e.speaker,
-    slug: (e.speaker || '').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-    topic: e.topic,
+    summary: e.topic,
     description: e.description,
-    shortDescription: e.description.slice(0, 160),
-    eventType: 'upcoming',
-    status: 'published',
-    date: e.date,
-    time: e.time,
+    event_date: nowIso,
+    end_date: null,
+    display_date: e.date,
+    time_range: e.time,
     location: e.location,
-    category: 'Tecnología',
-    speakers: [
-      {
-        name: e.speaker,
-        image: e.speakerImage,
-      },
-    ],
-    image: e.speakerImage || '/mascota/mascota-unicode-fondo-individual.webp',
-    backgroundImage: e.backgroundImage,
-    registrationUrl: e.registrationUrl,
-    areaScope: 'DCC',
-    featuredInHome: true,
-    homeOrder: index + 1,
-    createdBy: 'system-fallback',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    category: 'Charla',
+    area_scope: 'DCC',
+    speaker: e.speaker,
+    speaker_image_url: e.speakerImage || '/mascota/mascota-unicode-fondo-individual.webp',
+    thumbnail_url: e.speakerImage || '/mascota/mascota-unicode-fondo-individual.webp',
+    background_image_url: e.backgroundImage,
+    external_url: e.registrationUrl,
+    attendees_count: 0,
+    highlights: [],
+    is_featured: true,
+    status: 'published',
+    created_at: nowIso,
+    updated_at: nowIso,
   }));
 
   const completed: CmsEvent[] = completedEvents.map((e, index) => ({
     id: `fallback-completed-${index}`,
-    title: e.title,
     slug: e.title.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    title: e.title,
+    summary: null,
     description: e.description,
-    shortDescription: e.description.slice(0, 160),
-    eventType: 'completed',
-    status: 'published',
-    date: e.date,
+    event_date: nowIso,
+    end_date: null,
+    display_date: e.date,
+    time_range: null,
     location: e.location,
-    category: e.category,
-    attendees: e.attendees,
-    speakers: [
-      {
-        name: e.speaker,
-      },
-    ],
-    image: e.image,
+    category: normalizeFallbackCategory(e.category),
+    area_scope: 'DCC',
+    speaker: e.speaker,
+    speaker_image_url: null,
+    thumbnail_url: e.image,
+    background_image_url: null,
+    external_url: e.link ?? null,
+    attendees_count: e.attendees,
     highlights: e.highlights,
-    externalLink: e.link,
-    areaScope: 'DCC',
-    featuredInHome: false,
-    createdBy: 'system-fallback',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    is_featured: false,
+    status: 'published',
+    created_at: nowIso,
+    updated_at: nowIso,
   }));
 
   return [...upcoming, ...completed];
 }
 
 /**
- * Configuración de respaldo por defecto para /call ante fallas de base de datos.
+ * Configuración de respaldo segura para /call ante indisponibilidad de base de datos.
+ * Mantiene `enabled: false` y fechas por confirmar para no inventar plazos ni habilitar
+ * postulaciones cuando el estado real no pudo verificarse.
  */
 export function getCallConfigFallback(): CmsCallPublicSettings {
   return {
-    enabled: true,
-    title: 'Convocatoria General',
-    subtitle: 'Únete al Centro Cultural UNICODE',
+    enabled: false,
+    title: 'Convocatoria UNICODE',
+    subtitle: 'Estado y fechas por confirmar',
     heroDescription:
-      'Buscamos estudiantes apasionados por la tecnología, la innovación y el trabajo en equipo.',
+      'No pudimos consultar el estado actual de la convocatoria en este momento. Vuelve a intentarlo en unos minutos o revisa nuestras redes oficiales.',
     opensAt: null,
     closesAt: null,
     extensionAt: null,
@@ -83,18 +101,18 @@ export function getCallConfigFallback(): CmsCallPublicSettings {
       {
         id: 'stage-1',
         title: 'Inscripciones y Postulación',
-        description: 'Registro de datos personales y área de interés.',
-        startDate: new Date().toISOString(),
-        endDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-        status: 'active',
+        description: 'Fechas por confirmar.',
+        startDate: '',
+        endDate: '',
+        status: 'upcoming',
         order: 1,
       },
       {
         id: 'stage-2',
         title: 'Evaluación y Entrevistas',
-        description: 'Revisión de perfiles y entrevistas por directores de área.',
-        startDate: new Date(Date.now() + 8 * 24 * 60 * 60 * 1000).toISOString(),
-        endDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+        description: 'Fechas por confirmar.',
+        startDate: '',
+        endDate: '',
         status: 'upcoming',
         order: 2,
       },
@@ -106,10 +124,10 @@ export function getCallConfigFallback(): CmsCallPublicSettings {
         description: 'Desarrollo de software, investigación tecnológica y proyectos open-source.',
         requirements: ['Compromiso semanal de 6 horas', 'Interés en desarrollo web o IA'],
         profiles: ['Frontend Developer', 'Backend Developer', 'Data Analyst'],
-        enabled: true,
+        enabled: false,
       },
     ],
-    registrationUrl: '/postular',
+    registrationUrl: null,
   };
 }
 
