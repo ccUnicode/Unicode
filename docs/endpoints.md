@@ -398,7 +398,7 @@ Permite a Directores de Área, DCC o Admin aprobar en un clic (`decision = "appr
   ```
   *Nota:* `entity_type` es opcional (default `'cms_events'`). Cuando `decision = "reject"`, `review_comment` es obligatorio (mínimo `5` caracteres, máximo `1000`).
 * **Respuestas:**
-  * `200 OK`: `{ "data": { ...registroActualizado }, "decision": "approve" | "reject", "action": "approve_publish" | "reject_to_draft", "entity_type": "cms_events" }`
+  * `200 OK`: `{ "data": { ...registroActualizado }, "decision": "approve" | "reject", "action": "approve_publish" | "reject_to_draft", "entity_type": "cms_events" | "cms_projects" }`
   * `400 Bad Request`: Decisión inválida, UUID inválido, comentario ausente/menor a 5 caracteres al rechazar o entidad no habilitada aún (`unsupported_entity`).
   * `401 Unauthorized`
   * `403 Forbidden`: El actor tiene rol `delegate` o intenta decidir sobre un registro de otra área.
@@ -451,9 +451,42 @@ Consulta paginada de trazabilidad editorial en `public.cms_audit_logs` (creador,
 
 ---
 
+### 6.8. Módulo Proyectos — `/api/cms/projects/*` *(Implementado — CMS-21)*
+
+CRUD administrativo del portafolio de proyectos (`public.cms_projects`) con ejecución atómica de auditoría mediante RPCs SQL (`20261127_cms_projects_rpcs.sql`), scoping automático por `area_scope`, integración con la bandeja de revisión (`pending_review`) y lectura pública SSR desde `public.cms_public_projects`.
+
+#### Matriz de Permisos de Proyectos
+
+| Rol (`cms_user_permissions.role`) | Alcance (`area_scope`) | `GET` | `POST` | `PATCH /:id` | `PATCH /:id/status` | `DELETE /:id` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `admin` | `ALL` | Todas las áreas | Sí (cualquier estado) | Sí | Todas las transiciones | **Sí (único rol)** |
+| `dcc` | `ALL` | Todas las áreas | Sí (cualquier estado) | Sí | Todas las transiciones | No (`403`) |
+| `director` | `<AREA>` | Solo su área | Solo su área | Solo su área | Directo a `published`, aprobar/devolver `pending_review`, archivar/restaurar | No (`403`) |
+| `delegate` | `<AREA>` | Solo su área | Solo su área | Solo su área (bloqueado en `pending_review`) | Directo a `published`, archivar/restaurar o envío opcional a `pending_review` | No (`403`) |
+
+#### `GET /api/cms/projects`
+* **Query Params:** `status` (`draft | pending_review | published | archived`), `project_status` (`Active | Inactive`), `area_scope` (`ALL | ID | ACD | GTH | RRPP | DCC | LGE | FIN`), `category`, `is_featured` (`true | false`), `search`, `page` (default `1`), `pageSize` (1..100, default `20`).
+* **Respuesta `200 OK`:** `{ "data": [CmsProjectRow...], "pagination": { "page", "pageSize", "total", "totalPages" } }`.
+
+#### `POST /api/cms/projects`
+* **Payload JSON:** `title`, `description`, `long_description`, `area_scope`, `thumbnail_url` (obligatorios); `slug` (autogenerado desde `title` si se omite), `project_status` (`Active | Inactive`), `faculty_badge` (default `area_scope`), `category`, `is_featured`, `display_order`, `image_position` (`center | top | bottom | left | right`), `screenshots` (`string[]`), `team` (`{ name, linkedin?, image? }[]`), `tech_stack` (`string[]`), `external_url`, `repo_url`, `status` (default `draft`).
+* **Respuestas:** `201 Created` | `400 Bad Request` | `401 Unauthorized` | `403 Forbidden` | `409 Conflict` (`duplicate_slug`).
+
+#### `GET /api/cms/projects/:id` · `PATCH /api/cms/projects/:id` · `DELETE /api/cms/projects/:id`
+* `GET`: devuelve detalle completo (`200 OK` | `403` fuera de área | `404`).
+* `PATCH`: actualización parcial de campos de contenido (prohíbe mutar `status` directamente; usar `/:id/status`). Registra `update` en `cms_audit_logs`.
+* `DELETE`: eliminación definitiva restringida exclusivamente a `admin` (`area_scope = 'ALL'`), dejando traza en `cms_audit_logs` con `metadata.operation = "hard_delete"`.
+
+#### `PATCH /api/cms/projects/:id/status`
+* **Payload JSON:** `{ "status": "draft" | "pending_review" | "published" | "archived", "review_comment"?: string }`.
+* Exige `review_comment` (>= 5 caracteres) al devolver desde `pending_review` a `draft`.
+* **Respuestas:** `200 OK` | `400 Bad Request` | `401 Unauthorized` | `403 Forbidden` | `404 Not Found` | `409 Conflict` (`status_conflict`).
+
+---
+
 ## 7. Estrategia de Caché SWR e Invalidación
 
-Las rutas públicas dinámicas alimentadas por el CMS (`/events`, `/call`) aplican `Cache-Control: public, s-maxage=60, stale-while-revalidate=600` e invalidación bajo demanda por etiqueta (`cms:events`, `cms:call-config`) tras mutaciones editoriales.
+Las rutas públicas dinámicas alimentadas por el CMS (`/events`, `/projects`, `/areas/*`, `/call`) aplican `Cache-Control: public, s-maxage=60, stale-while-revalidate=600` e invalidación bajo demanda por etiqueta (`cms:events`, `cms:projects`, `cms:call-config`) tras mutaciones editoriales.
 
 ---
 
