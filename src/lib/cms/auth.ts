@@ -40,6 +40,7 @@ export const CMS_DEFAULT_DASHBOARD_PATH = '/admin/dashboard';
 const CMS_ALLOWED_REDIRECT_PREFIXES = [
   '/admin/dashboard',
   '/admin/events',
+  '/admin/projects',
   '/admin/call',
   '/admin/reviews',
 ] as const;

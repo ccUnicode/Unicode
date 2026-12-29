@@ -304,9 +304,13 @@ function formatLimaDate(isoString: string | null): string {
                       </span>
                     </div>
                     <div>
-                      <span class="text-zinc-500 block">Fecha del evento</span>
+                      <span class="text-zinc-500 block">
+                        {item.entity_type === 'cms_projects' ? 'Módulo' : 'Fecha del evento'}
+                      </span>
                       <span class="text-zinc-200 font-medium">
-                        {formatLimaDate(item.event_date)}
+                        {item.entity_type === 'cms_projects'
+                          ? 'Portafolio de Proyectos'
+                          : formatLimaDate(item.event_date)}
                       </span>
                     </div>
                   </div>
@@ -599,8 +603,8 @@ function formatLimaDate(isoString: string | null): string {
               const willReload = scheduleRefreshAfterDecision(remainingTotal);
               showFeedback(
                 willReload
-                  ? 'Evento aprobado y publicado correctamente. Actualizando bandeja…'
-                  : 'Evento aprobado y publicado correctamente. Recarga pospuesta para conservar tu borrador de devolución.',
+                  ? 'Contenido aprobado y publicado correctamente. Actualizando bandeja…'
+                  : 'Contenido aprobado y publicado correctamente. Recarga pospuesta para conservar tu borrador de devolución.',
                 'success',
               );
             } catch (err) {
@@ -676,8 +680,8 @@ function formatLimaDate(isoString: string | null): string {
             const willReload = scheduleRefreshAfterDecision(remainingTotal);
             showFeedback(
               willReload
-                ? 'Evento devuelto a borrador con observación registrada. Actualizando bandeja…'
-                : 'Evento devuelto a borrador con observación registrada. Recarga pospuesta para conservar tu borrador de devolución.',
+                ? 'Contenido devuelto a borrador con observación registrada. Actualizando bandeja…'
+                : 'Contenido devuelto a borrador con observación registrada. Recarga pospuesta para conservar tu borrador de devolución.',
               'success',
             );
           } catch (err) {

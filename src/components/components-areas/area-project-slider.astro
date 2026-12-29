@@ -1,15 +1,9 @@
 ---
+import type { PublicProjectItem } from "../../types/cms";
 import ProjectCard from "../components-projects/project-card.astro";
 
-interface Project {
-    title: string;
-    description: string;
-    image?: string;
-    faculty?: string;
-}
-
 interface Props {
-    projects: Project[];
+    projects: PublicProjectItem[];
 }
 
 const { projects } = Astro.props;
