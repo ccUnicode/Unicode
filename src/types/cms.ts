@@ -274,6 +274,166 @@ export interface CmsPaginatedResult<T> {
 }
 
 // ------------------------------------------------------------------------------
+// 3B. Módulo de Proyectos (`public.cms_projects` — CMS-21)
+// ------------------------------------------------------------------------------
+
+export const CMS_PROJECT_STATUSES = ['Active', 'Inactive'] as const;
+export type CmsProjectOperationalStatus = (typeof CMS_PROJECT_STATUSES)[number];
+
+export const CMS_PROJECT_IMAGE_POSITIONS = [
+  'center',
+  'top',
+  'bottom',
+  'left',
+  'right',
+] as const;
+export type CmsProjectImagePosition = (typeof CMS_PROJECT_IMAGE_POSITIONS)[number];
+
+export interface CmsProjectTeamMember {
+  name: string;
+  linkedin?: string | null;
+  image?: string | null;
+  role?: string | null;
+}
+
+/** Entidad completa de proyecto en Supabase (`public.cms_projects`) */
+export interface CmsProjectRow {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  long_description: string | null;
+  project_status: CmsProjectOperationalStatus;
+  area_scope: CmsAreaScope;
+  faculty_badge: string;
+  category: string | null;
+  is_featured: boolean;
+  thumbnail_url: string;
+  image_position: CmsProjectImagePosition;
+  screenshots: string[];
+  team: CmsProjectTeamMember[];
+  tech_stack: string[];
+  external_url: string | null;
+  repo_url: string | null;
+  display_order: number;
+  status: CmsEditorialStatus;
+  created_by: string | null;
+  reviewed_by: string | null;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type CmsProject = CmsProjectRow;
+
+/** Fila pública expuesta por la vista `public.cms_public_projects` */
+export interface CmsPublicProjectRow {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  long_description: string | null;
+  project_status: CmsProjectOperationalStatus;
+  area_scope: CmsAreaScope;
+  area: string;
+  faculty_badge: string;
+  category: string | null;
+  is_featured: boolean;
+  thumbnail_url: string;
+  image_position: CmsProjectImagePosition;
+  screenshots: string[];
+  team: CmsProjectTeamMember[];
+  tech_stack: string[];
+  external_url: string | null;
+  repo_url: string | null;
+  display_order: number;
+  published_at: string | null;
+}
+
+/** DTO de entrada para crear un proyecto (`POST /api/cms/projects`) */
+export interface CreateCmsProjectInput {
+  slug?: string;
+  title: string;
+  description: string;
+  long_description: string;
+  project_status?: CmsProjectOperationalStatus;
+  area_scope: CmsAreaScope;
+  faculty_badge?: string;
+  category?: string | null;
+  is_featured?: boolean;
+  thumbnail_url: string;
+  image_position?: CmsProjectImagePosition;
+  screenshots?: string[];
+  team?: CmsProjectTeamMember[];
+  tech_stack?: string[];
+  external_url?: string | null;
+  repo_url?: string | null;
+  display_order?: number;
+  status?: CmsEditorialStatus;
+}
+
+/** DTO normalizado y validado antes de persistir en `public.cms_projects` */
+export interface CmsProjectCreateInput {
+  slug: string;
+  title: string;
+  description: string;
+  long_description: string;
+  project_status: CmsProjectOperationalStatus;
+  area_scope: CmsAreaScope;
+  faculty_badge: string;
+  category: string | null;
+  is_featured: boolean;
+  thumbnail_url: string;
+  image_position: CmsProjectImagePosition;
+  screenshots: string[];
+  team: CmsProjectTeamMember[];
+  tech_stack: string[];
+  external_url: string | null;
+  repo_url: string | null;
+  display_order: number;
+  status: CmsEditorialStatus;
+}
+
+/** DTO para edición parcial de un proyecto (`PATCH /api/cms/projects/:id`) */
+export type CmsProjectUpdateInput = Partial<Omit<CreateCmsProjectInput, 'status'>>;
+
+/** Filtros normalizados para consultas administrativas (`GET /api/cms/projects`) */
+export interface CmsProjectFilters {
+  status?: CmsContentStatus;
+  project_status?: CmsProjectOperationalStatus;
+  area_scope?: CmsAreaScope;
+  is_featured?: boolean;
+  search?: string;
+  page: number;
+  pageSize: number;
+}
+
+/** Modelo público consumido por `/projects`, `project-card.astro`, `project-modal.astro` y `/areas/*` */
+export interface PublicProjectItem {
+  id: string | number;
+  slug: string;
+  title: string;
+  description: string;
+  longDescription: string;
+  status: CmsProjectOperationalStatus;
+  faculty: string;
+  category?: string;
+  isFeatured: boolean;
+  image: string;
+  imagePosition: CmsProjectImagePosition;
+  screenshots: string[];
+  team: Array<{
+    name: string;
+    linkedin: string;
+    image: string;
+  }>;
+  techStack: string[];
+  link: string;
+  repoUrl: string | null;
+  area: string;
+}
+
+// ------------------------------------------------------------------------------
 // 4. Módulo de Convocatoria Pública (Parámetros para /call en recruitment_config)
 // ------------------------------------------------------------------------------
 
@@ -444,7 +604,7 @@ export interface CmsReviewDecisionInput {
 }
 
 export interface CmsReviewDecisionResult {
-  data: CmsEventRow;
+  data: CmsEventRow | CmsProjectRow;
   decision: CmsReviewDecision;
   action: CmsAuditAction;
   entity_type: CmsReviewableEntityType;

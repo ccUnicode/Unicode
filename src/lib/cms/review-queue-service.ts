@@ -17,6 +17,7 @@ import {
   type CmsPendingReviewAuditSummary,
   type CmsPendingReviewFilters,
   type CmsPendingReviewItem,
+  type CmsProjectRow,
   type CmsReviewDecision,
   type CmsReviewDecisionInput,
   type CmsReviewDecisionResult,
@@ -38,6 +39,11 @@ import {
   type CmsEventsRepository,
 } from './events-service';
 import { validateUuid } from './events-validation';
+import {
+  createSupabaseCmsProjectsRepository,
+  getCmsProjectById,
+  type CmsProjectsRepository,
+} from './projects-service';
 
 export interface CmsReviewQueueRepository {
   listPending(filters: CmsPendingReviewFilters): Promise<{
@@ -55,6 +61,21 @@ const REVIEW_EVENT_COLUMNS = [
   'area_scope',
   'thumbnail_url',
   'event_date',
+  'status',
+  'created_by',
+  'created_at',
+  'updated_at',
+].join(', ');
+
+const REVIEW_PROJECT_COLUMNS = [
+  'id',
+  'slug',
+  'title',
+  'description',
+  'category',
+  'faculty_badge',
+  'area_scope',
+  'thumbnail_url',
   'status',
   'created_by',
   'created_at',
@@ -143,6 +164,71 @@ export function buildPendingEventItem(
       submitLog?.created_at ?? createdAsPendingLog?.created_at ?? event.created_at,
     created_at: event.created_at,
     updated_at: event.updated_at,
+    latest_audit: latestAudit,
+  };
+}
+
+export function buildPendingProjectItem(
+  project: Pick<
+    CmsProjectRow,
+    | 'id'
+    | 'slug'
+    | 'title'
+    | 'description'
+    | 'category'
+    | 'faculty_badge'
+    | 'area_scope'
+    | 'thumbnail_url'
+    | 'created_by'
+    | 'created_at'
+    | 'updated_at'
+  >,
+  auditLogsForEntity: readonly (Pick<
+    CmsAuditLogRow,
+    'id' | 'action' | 'actor_id' | 'actor_email' | 'metadata' | 'created_at'
+  > &
+    Partial<Pick<CmsAuditLogRow, 'to_status'>>)[],
+): CmsPendingReviewItem {
+  const latest = auditLogsForEntity[0] ?? null;
+  const submitLog = auditLogsForEntity.find((entry) => entry.action === 'submit_review');
+  const createLog = [...auditLogsForEntity]
+    .reverse()
+    .find((entry) => entry.action === 'create');
+  const createdAsPendingLog =
+    createLog?.to_status === 'pending_review' ? createLog : null;
+
+  const latestAudit: CmsPendingReviewAuditSummary | null = latest
+    ? {
+        id: latest.id,
+        action: latest.action,
+        actor_id: latest.actor_id,
+        actor_email: latest.actor_email,
+        review_comment: extractReviewComment(latest.metadata),
+        created_at: latest.created_at,
+      }
+    : null;
+
+  return {
+    entity_type: 'cms_projects',
+    entity_id: project.id,
+    title: project.title,
+    slug: project.slug,
+    summary: project.description,
+    category: project.category ?? project.faculty_badge,
+    area_scope: project.area_scope,
+    status: 'pending_review',
+    thumbnail_url: project.thumbnail_url,
+    event_date: null,
+    created_by: project.created_by,
+    created_by_email:
+      createLog?.actor_email ??
+      (submitLog?.actor_id && submitLog.actor_id === project.created_by
+        ? submitLog.actor_email
+        : null),
+    submitted_at:
+      submitLog?.created_at ?? createdAsPendingLog?.created_at ?? project.created_at,
+    created_at: project.created_at,
+    updated_at: project.updated_at,
     latest_audit: latestAudit,
   };
 }
@@ -261,9 +347,47 @@ export function createSupabaseCmsReviewQueueRepository(
 ): CmsReviewQueueRepository {
   const resolveClient = () => clientOverride ?? getCmsServiceClient();
 
+  async function fetchAuditLogsMap(
+    client: SupabaseClient,
+    entityType: 'cms_events' | 'cms_projects',
+    ids: string[],
+  ): Promise<Map<string, CmsAuditLogRow[]>> {
+    const logsByEntity = new Map<string, CmsAuditLogRow[]>();
+    if (ids.length === 0) return logsByEntity;
+
+    const { data: auditData, error: auditError } = await client
+      .from('cms_audit_logs')
+      .select(REVIEW_AUDIT_COLUMNS)
+      .eq('entity_type', entityType)
+      .in('entity_id', ids)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false });
+
+    if (auditError) {
+      throw new CmsError(
+        'database_error',
+        'No se pudo obtener la trazabilidad de los elementos en revisión.',
+        500,
+      );
+    }
+
+    for (const entry of (auditData ?? []) as unknown as CmsAuditLogRow[]) {
+      const list = logsByEntity.get(entry.entity_id);
+      if (list) {
+        list.push(entry);
+      } else {
+        logsByEntity.set(entry.entity_id, [entry]);
+      }
+    }
+    return logsByEntity;
+  }
+
   return {
     async listPending(filters) {
-      if (filters.entity_type && filters.entity_type !== 'cms_events') {
+      const includeEvents = !filters.entity_type || filters.entity_type === 'cms_events';
+      const includeProjects = !filters.entity_type || filters.entity_type === 'cms_projects';
+
+      if (!includeEvents && !includeProjects) {
         return { rows: [], total: 0 };
       }
 
@@ -271,20 +395,92 @@ export function createSupabaseCmsReviewQueueRepository(
       const from = (filters.page - 1) * filters.pageSize;
       const to = from + filters.pageSize - 1;
 
+      if (includeEvents && !includeProjects) {
+        let eventQuery = client
+          .from('cms_events')
+          .select(REVIEW_EVENT_COLUMNS, { count: 'exact' })
+          .eq('status', 'pending_review')
+          .order('updated_at', { ascending: false })
+          .order('created_at', { ascending: false })
+          .range(from, to);
+
+        if (filters.area_scope) eventQuery = eventQuery.eq('area_scope', filters.area_scope);
+        const { data: eventData, count, error: eventError } = await eventQuery;
+        if (eventError) {
+          throw new CmsError(
+            'database_error',
+            'No se pudo consultar la bandeja de pendientes de revisión.',
+            500,
+          );
+        }
+
+        const events = (eventData ?? []) as unknown as CmsEventRow[];
+        const logsByEvent = await fetchAuditLogsMap(
+          client,
+          'cms_events',
+          events.map((ev) => ev.id),
+        );
+        return {
+          rows: events.map((ev) => buildPendingEventItem(ev, logsByEvent.get(ev.id) ?? [])),
+          total: count ?? 0,
+        };
+      }
+
+      if (includeProjects && !includeEvents) {
+        let projectQuery = client
+          .from('cms_projects')
+          .select(REVIEW_PROJECT_COLUMNS, { count: 'exact' })
+          .eq('status', 'pending_review')
+          .order('updated_at', { ascending: false })
+          .order('created_at', { ascending: false })
+          .range(from, to);
+
+        if (filters.area_scope) projectQuery = projectQuery.eq('area_scope', filters.area_scope);
+        const { data: projectData, count, error: projectError } = await projectQuery;
+        if (projectError) {
+          throw new CmsError(
+            'database_error',
+            'No se pudo consultar la bandeja de proyectos pendientes de revisión.',
+            500,
+          );
+        }
+
+        const projects = (projectData ?? []) as unknown as CmsProjectRow[];
+        const logsByProject = await fetchAuditLogsMap(
+          client,
+          'cms_projects',
+          projects.map((p) => p.id),
+        );
+        return {
+          rows: projects.map((p) => buildPendingProjectItem(p, logsByProject.get(p.id) ?? [])),
+          total: count ?? 0,
+        };
+      }
+
+      // Consulta combinada: eventos y proyectos en pending_review ordenados por actualización
+      const windowEnd = to;
       let eventQuery = client
         .from('cms_events')
         .select(REVIEW_EVENT_COLUMNS, { count: 'exact' })
         .eq('status', 'pending_review')
         .order('updated_at', { ascending: false })
         .order('created_at', { ascending: false })
-        .range(from, to);
+        .range(0, windowEnd);
+      let projectQuery = client
+        .from('cms_projects')
+        .select(REVIEW_PROJECT_COLUMNS, { count: 'exact' })
+        .eq('status', 'pending_review')
+        .order('updated_at', { ascending: false })
+        .order('created_at', { ascending: false })
+        .range(0, windowEnd);
 
       if (filters.area_scope) {
         eventQuery = eventQuery.eq('area_scope', filters.area_scope);
+        projectQuery = projectQuery.eq('area_scope', filters.area_scope);
       }
 
-      const { data: eventData, count, error: eventError } = await eventQuery;
-      if (eventError) {
+      const [eventRes, projectRes] = await Promise.all([eventQuery, projectQuery]);
+      if (eventRes.error || projectRes.error) {
         throw new CmsError(
           'database_error',
           'No se pudo consultar la bandeja de pendientes de revisión.',
@@ -292,42 +488,43 @@ export function createSupabaseCmsReviewQueueRepository(
         );
       }
 
-      const events = (eventData ?? []) as unknown as CmsEventRow[];
-      if (events.length === 0) {
-        return { rows: [], total: count ?? 0 };
-      }
+      const events = (eventRes.data ?? []) as unknown as CmsEventRow[];
+      const projects = (projectRes.data ?? []) as unknown as CmsProjectRow[];
+      const total = (eventRes.count ?? 0) + (projectRes.count ?? 0);
 
-      const eventIds = events.map((ev) => ev.id);
-      const { data: auditData, error: auditError } = await client
-        .from('cms_audit_logs')
-        .select(REVIEW_AUDIT_COLUMNS)
-        .eq('entity_type', 'cms_events')
-        .in('entity_id', eventIds)
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false });
+      type CombinedEntry =
+        | { kind: 'cms_events'; row: CmsEventRow }
+        | { kind: 'cms_projects'; row: CmsProjectRow };
 
-      if (auditError) {
-        throw new CmsError(
-          'database_error',
-          'No se pudo obtener la trazabilidad de los elementos en revisión.',
-          500,
-        );
-      }
+      const combined: CombinedEntry[] = [
+        ...events.map((row): CombinedEntry => ({ kind: 'cms_events', row })),
+        ...projects.map((row): CombinedEntry => ({ kind: 'cms_projects', row })),
+      ].sort((a, b) => {
+        const updatedDiff = Date.parse(b.row.updated_at) - Date.parse(a.row.updated_at);
+        if (updatedDiff !== 0) return updatedDiff;
+        return Date.parse(b.row.created_at) - Date.parse(a.row.created_at);
+      });
 
-      const logsByEntity = new Map<string, CmsAuditLogRow[]>();
-      for (const entry of (auditData ?? []) as unknown as CmsAuditLogRow[]) {
-        const list = logsByEntity.get(entry.entity_id);
-        if (list) {
-          list.push(entry);
-        } else {
-          logsByEntity.set(entry.entity_id, [entry]);
-        }
-      }
+      const pageSlice = combined.slice(from, from + filters.pageSize);
+      const pageEventIds = pageSlice
+        .filter((entry): entry is { kind: 'cms_events'; row: CmsEventRow } => entry.kind === 'cms_events')
+        .map((entry) => entry.row.id);
+      const pageProjectIds = pageSlice
+        .filter((entry): entry is { kind: 'cms_projects'; row: CmsProjectRow } => entry.kind === 'cms_projects')
+        .map((entry) => entry.row.id);
 
-      return {
-        rows: events.map((ev) => buildPendingEventItem(ev, logsByEntity.get(ev.id) ?? [])),
-        total: count ?? 0,
-      };
+      const [logsByEvent, logsByProject] = await Promise.all([
+        fetchAuditLogsMap(client, 'cms_events', pageEventIds),
+        fetchAuditLogsMap(client, 'cms_projects', pageProjectIds),
+      ]);
+
+      const rows: CmsPendingReviewItem[] = pageSlice.map((entry) =>
+        entry.kind === 'cms_events'
+          ? buildPendingEventItem(entry.row, logsByEvent.get(entry.row.id) ?? [])
+          : buildPendingProjectItem(entry.row, logsByProject.get(entry.row.id) ?? []),
+      );
+
+      return { rows, total };
     },
   };
 }
@@ -379,7 +576,10 @@ export async function decideReviewItem(
   entityId: string,
   decision: CmsReviewDecision | string,
   reviewComment?: string,
-  options: { eventsRepository?: CmsEventsRepository } = {},
+  options: {
+    eventsRepository?: CmsEventsRepository;
+    projectsRepository?: CmsProjectsRepository;
+  } = {},
 ): Promise<CmsReviewDecisionResult> {
   assertCmsActorActive(actor);
 
@@ -398,7 +598,10 @@ export async function decideReviewItem(
     ...(reviewComment !== undefined ? { review_comment: reviewComment } : {}),
   });
 
-  if (validatedInput.entity_type !== 'cms_events') {
+  if (
+    validatedInput.entity_type !== 'cms_events' &&
+    validatedInput.entity_type !== 'cms_projects'
+  ) {
     throw new CmsError(
       'unsupported_entity',
       `La revisión de '${validatedInput.entity_type}' se habilitará en la siguiente entrega del CMS.`,
@@ -407,6 +610,73 @@ export async function decideReviewItem(
   }
 
   const validId = validateUuid(entityId);
+  const nextStatus = validatedInput.decision === 'approve' ? 'published' : 'draft';
+
+  if (validatedInput.entity_type === 'cms_projects') {
+    const projectsRepository =
+      options.projectsRepository ?? createSupabaseCmsProjectsRepository();
+    const existing = await getCmsProjectById(actor, validId, projectsRepository);
+
+    if (existing.status !== 'pending_review') {
+      throw new CmsError(
+        'status_conflict',
+        `El registro ya no está pendiente de revisión (estado actual: '${existing.status}').`,
+        409,
+      );
+    }
+
+    const action: CmsAuditAction = resolveEditorialTransition(
+      actor,
+      'pending_review',
+      nextStatus,
+      {
+        entityAreaScope: existing.area_scope,
+        reviewComment: validatedInput.review_comment,
+      },
+    );
+
+    let updated: CmsProjectRow;
+    try {
+      updated = await projectsRepository.transitionStatus(
+        validId,
+        'pending_review',
+        nextStatus,
+        action,
+        {
+          actorId: actor.userId,
+          actorEmail: actor.email,
+          actorRole: actor.role,
+          reviewComment: validatedInput.review_comment,
+        },
+      );
+    } catch (error) {
+      if (error instanceof CmsError && error.code === 'status_conflict') {
+        const latest = await projectsRepository.getById(validId);
+        if (!latest) {
+          throw new CmsError(
+            'not_found',
+            'No se encontró el proyecto para procesar la revisión.',
+            404,
+          );
+        }
+        assertCmsAreaAccess(actor, latest.area_scope, 'proyectos');
+        throw new CmsError(
+          'status_conflict',
+          `El registro ya no está pendiente de revisión porque otro revisor modificó su estado (estado actual: '${latest.status}').`,
+          409,
+        );
+      }
+      throw error;
+    }
+
+    return {
+      data: updated,
+      decision: validatedInput.decision,
+      action,
+      entity_type: validatedInput.entity_type,
+    };
+  }
+
   const eventsRepository = options.eventsRepository ?? createSupabaseCmsEventsRepository();
   const existing = await getCmsEventById(actor, validId, eventsRepository);
 
@@ -418,7 +688,6 @@ export async function decideReviewItem(
     );
   }
 
-  const nextStatus = validatedInput.decision === 'approve' ? 'published' : 'draft';
   const action: CmsAuditAction = resolveEditorialTransition(
     actor,
     'pending_review',
