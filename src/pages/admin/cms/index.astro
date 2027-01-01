@@ -1,0 +1,121 @@
+---
+export const prerender = false;
+
+import CmsButton from '../../../components/cms/CmsButton.astro';
+import CmsCard from '../../../components/cms/CmsCard.astro';
+import CmsEmptyState from '../../../components/cms/CmsEmptyState.astro';
+import CmsStatusBadge from '../../../components/cms/CmsStatusBadge.astro';
+import CmsLayout from '../../../layouts/CmsLayout.astro';
+import { getCmsNavigationSections, getCmsUserDisplayMeta } from '../../../lib/cms/navigation';
+import type { CmsEditorialStatus } from '../../../types/cms';
+
+const user = Astro.locals.user;
+
+if (!user) {
+  return Astro.redirect('/admin/login?redirect=/admin/cms');
+}
+
+const meta = getCmsUserDisplayMeta(user);
+const navSections = getCmsNavigationSections(user);
+const mainModules =
+  navSections
+    .find((section) => section.id === 'main')
+    ?.items.filter((item) => item.id !== 'dashboard') ?? [];
+
+const editorialStatuses: readonly CmsEditorialStatus[] = [
+  'draft',
+  'pending_review',
+  'published',
+  'archived',
+];
+---
+
+<CmsLayout
+  title="Dashboard CMS"
+  subtitle="Panel de gestión institucional de contenidos"
+  user={user}
+>
+  <Fragment slot="header-actions">
+    <CmsButton href="/admin/events" variant="primary" size="sm">
+      Ir a Eventos
+    </CmsButton>
+  </Fragment>
+
+  <div class="space-y-6">
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <CmsCard title="Perfil de Sesión" subtitle={user.email} padding="md">
+        <div class="space-y-2 text-xs">
+          <div class="flex items-center justify-between py-1.5 border-b border-zinc-800/80">
+            <span class="text-zinc-400">Rol asignado</span>
+            <span class="font-semibold text-white">{meta.roleLabel}</span>
+          </div>
+          <div class="flex items-center justify-between py-1.5 border-b border-zinc-800/80">
+            <span class="text-zinc-400">Alcance de área</span>
+            <span class="font-bold text-unicode">{user.areaScope}</span>
+          </div>
+          <div class="flex items-center justify-between py-1.5">
+            <span class="text-zinc-400">Flujo editorial</span>
+            <span class="font-medium text-zinc-200">
+              {meta.canPublishDirect ? '1 Paso (Directo)' : '2 Pasos (Revisión)'}
+            </span>
+          </div>
+        </div>
+      </CmsCard>
+
+      <CmsCard
+        title="Estados Editoriales"
+        subtitle="Ciclo de publicación en ccunicode.org"
+        padding="md"
+        class="md:col-span-2"
+      >
+        <div class="flex flex-wrap gap-2.5 mb-4">
+          {editorialStatuses.map((status) => <CmsStatusBadge status={status} />)}
+        </div>
+        <p class="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+          {
+            meta.canPublishDirect
+              ? 'Tu cuenta tiene permisos para publicar directamente en tu alcance y aprobar envíos pendientes de revisión.'
+              : 'Tu cuenta permite crear borradores y enviarlos a revisión para que tu Director o DCC apruebe la publicación.'
+          }
+        </p>
+      </CmsCard>
+    </div>
+
+    <CmsCard
+      title="Módulos Habilitados"
+      subtitle={`Secciones disponibles para ${meta.areaLabel}`}
+      padding="md"
+    >
+      {
+        mainModules.length > 0 ? (
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {mainModules.map((mod) => (
+              <a
+                href={mod.href}
+                class="group rounded-2xl border border-zinc-800 bg-[#121212] p-5 hover:border-unicode/50 transition-all duration-200 flex flex-col justify-between gap-3"
+              >
+                <div>
+                  <span class="text-[11px] font-bold uppercase tracking-wider text-unicode">
+                    Módulo CMS
+                  </span>
+                  <h3 class="text-base font-bold text-white group-hover:text-unicode transition-colors mt-1">
+                    {mod.label}
+                  </h3>
+                </div>
+                <span class="text-xs font-semibold text-zinc-400 group-hover:text-white inline-flex items-center gap-1">
+                  Abrir sección
+                  <span aria-hidden="true">-&gt;</span>
+                </span>
+              </a>
+            ))}
+          </div>
+        ) : (
+          <CmsEmptyState
+            title="Sin módulos asignados"
+            description="Consulta con la Dirección o Administración para habilitar tu alcance de área."
+          />
+        )
+      }
+    </CmsCard>
+  </div>
+</CmsLayout>
