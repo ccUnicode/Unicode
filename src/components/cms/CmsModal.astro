@@ -1,0 +1,90 @@
+---
+interface Props {
+  id: string;
+  title: string;
+  description?: string;
+  size?: 'sm' | 'md' | 'lg';
+  class?: string;
+}
+
+const {
+  id,
+  title,
+  description,
+  size = 'md',
+  class: className = '',
+} = Astro.props;
+
+const sizeClasses = {
+  sm: 'max-w-sm',
+  md: 'max-w-md',
+  lg: 'max-w-2xl',
+};
+---
+
+<dialog
+  id={id}
+  data-cms-modal
+  aria-labelledby={`${id}-title`}
+  class={`m-auto w-[calc(100%-2rem)] ${sizeClasses[size]} bg-[#121212] border border-zinc-800 text-white rounded-2xl p-6 backdrop:bg-black/80 backdrop:backdrop-blur-sm shadow-2xl ${className}`}
+>
+  <div class="flex items-start justify-between gap-4 mb-4">
+    <div>
+      <h3 id={`${id}-title`} class="text-lg font-bold text-white tracking-tight">
+        {title}
+      </h3>
+      {description && <p class="text-sm text-zinc-400 mt-1">{description}</p>}
+    </div>
+    <button
+      type="button"
+      data-cms-modal-close
+      aria-label="Cerrar diálogo"
+      class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+    >
+      <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"></path>
+      </svg>
+    </button>
+  </div>
+
+  <div class="text-sm text-zinc-300">
+    <slot />
+  </div>
+
+  {
+    Astro.slots.has('footer') && (
+      <div class="flex flex-wrap items-center justify-end gap-3 mt-6 pt-4 border-t border-zinc-800/80">
+        <slot name="footer" />
+      </div>
+    )
+  }
+</dialog>
+
+<script>
+  function setupCmsModals() {
+    const dialogs = document.querySelectorAll<HTMLDialogElement>('dialog[data-cms-modal]');
+    dialogs.forEach((dialog) => {
+      if (dialog.dataset.cmsBound === 'true') return;
+      dialog.dataset.cmsBound = 'true';
+
+      dialog.querySelectorAll('[data-cms-modal-close]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          dialog.close();
+        });
+      });
+
+      dialog.addEventListener('click', (event) => {
+        if (event.target === dialog) {
+          dialog.close();
+        }
+      });
+
+      dialog.addEventListener('close', () => {
+        document.body.style.overflow = '';
+      });
+    });
+  }
+
+  setupCmsModals();
+  document.addEventListener('astro:page-load', setupCmsModals);
+</script>

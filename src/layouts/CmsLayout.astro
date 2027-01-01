@@ -1,0 +1,116 @@
+---
+import '../styles/global.css';
+import CmsHeader from '../components/cms/CmsHeader.astro';
+import CmsSidebar from '../components/cms/CmsSidebar.astro';
+import { CMS_CACHE_HEADERS, type CmsSessionUser } from '../types/cms';
+
+interface Props {
+  title: string;
+  subtitle?: string;
+  user?: CmsSessionUser | null;
+  pendingCount?: number;
+}
+
+const {
+  title,
+  subtitle,
+  user: propUser,
+  pendingCount = 0,
+} = Astro.props;
+
+Astro.response.headers.set('Cache-Control', CMS_CACHE_HEADERS.ADMIN_PRIVATE['Cache-Control']);
+Astro.response.headers.set('Pragma', CMS_CACHE_HEADERS.ADMIN_PRIVATE.Pragma);
+
+const activeUser = propUser ?? Astro.locals.user;
+const currentPath = Astro.url.pathname;
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <title>{title} | UNICODE CMS</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#75D32D" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <slot name="head" />
+  </head>
+  <body class="bg-[#050505] text-white antialiased min-h-screen font-sans">
+    {
+      activeUser ? (
+        <div class="min-h-screen flex">
+          <CmsSidebar user={activeUser} currentPath={currentPath} pendingCount={pendingCount} />
+
+          <div class="flex-1 min-w-0 flex flex-col">
+            <CmsHeader user={activeUser} title={title} subtitle={subtitle} pendingCount={pendingCount}>
+              <slot name="header-actions" slot="actions" />
+            </CmsHeader>
+
+            <div
+              id="cms-logout-error"
+              role="alert"
+              aria-live="assertive"
+              class="hidden max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4"
+            >
+              <div class="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs sm:text-sm text-red-200 flex flex-wrap items-center justify-between gap-3">
+                <span id="cms-logout-error-text">
+                  No se pudo cerrar la sesión. Inténtalo nuevamente.
+                </span>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    data-cms-logout-retry
+                    class="px-3.5 py-1.5 rounded-full bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-100 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Reintentar cierre
+                  </button>
+                  <button
+                    type="button"
+                    data-cms-logout-dismiss
+                    aria-label="Cerrar aviso"
+                    class="p-1 text-red-300 hover:text-white transition-colors cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <main class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+              <slot />
+            </main>
+          </div>
+        </div>
+      ) : (
+        <main class="min-h-screen flex items-center justify-center px-4">
+          <div class="max-w-md w-full bg-[#0F0F0F] border border-zinc-800 rounded-2xl p-6 text-center space-y-4">
+            <h1 class="text-lg font-bold text-white">Sesión requerida</h1>
+            <p class="text-sm text-zinc-400">
+              Inicia sesión con tu cuenta institucional para acceder al panel CMS.
+            </p>
+            <a
+              href="/admin/login"
+              class="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-unicode text-black text-sm font-bold hover:bg-unicode-light transition-colors"
+            >
+              Ir a Iniciar Sesión
+            </a>
+          </div>
+        </main>
+      )
+    }
+
+    <script>
+      import { setupCmsShell } from '../scripts/cms-shell';
+
+      setupCmsShell();
+      document.addEventListener('astro:page-load', () => setupCmsShell());
+    </script>
+  </body>
+</html>

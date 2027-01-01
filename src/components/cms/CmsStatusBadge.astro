@@ -1,0 +1,21 @@
+---
+import { getCmsStatusBadgeMeta } from '../../lib/cms/navigation';
+import type { CmsEditorialStatus } from '../../types/cms';
+
+interface Props {
+  status: CmsEditorialStatus;
+  size?: 'sm' | 'md';
+  class?: string;
+}
+
+const { status, size = 'md', class: className = '' } = Astro.props;
+const meta = getCmsStatusBadgeMeta(status);
+const sizeClass = size === 'sm' ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs';
+---
+
+<span
+  class={`inline-flex items-center gap-1.5 rounded-full border whitespace-nowrap ${sizeClass} ${meta.badgeClass} ${className}`}
+>
+  <span class={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} aria-hidden="true"></span>
+  <span>{meta.label}</span>
+</span>
