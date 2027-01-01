@@ -1,6 +1,24 @@
 # Documentación del Frontend
 
-Este documento describe la arquitectura, las guías de desarrollo, los contratos de datos y las especificaciones de diseño aplicados en el frontend de la plataforma oficial de UNICODE.
+Este documento describe la arquitectura, las guías de desarrollo, los contratos de datos, las especificaciones de diseño aplicados en el frontend de la plataforma oficial de UNICODE y la especificación de wireframes de alta fidelidad del panel CMS (**CMS-3** y **CMS-7**).
+
+### Índice Rápido
+1. [Explicación (Contexto y Arquitectura)](#1-explicación-contexto-y-arquitectura)
+2. [Guías Prácticas (Consumo de APIs y Modales)](#2-guías-prácticas-instrucciones-orientadas-a-tareas)
+3. [Referencia (Estructura, Rutas y Tokens)](#3-referencia-especificaciones-técnicas-y-contratos)
+4. [Tutorial (Añadir un Área de Conocimiento)](#4-tutorial-instrucciones-de-aprendizaje)
+5. [Especificación UI/UX del Panel Administrativo CMS (CMS-3)](#5-especificación-uiux-del-panel-administrativo-cms-cms-3)
+   - [5.1. Sistema de Diseño Visual y Paleta Oficial](#51-sistema-de-diseño-visual-y-paleta-oficial-tema-oscuro--verde-neón)
+   - [5.2. Wireframes de Alta Fidelidad (Login, Sidebar, Eventos, Convocatoria)](#52-wireframes-de-alta-fidelidad)
+   - [5.3. Matriz de Permisos y Flujos Editoriales: 1 Paso vs 2 Pasos](#53-matriz-de-permisos-y-flujos-editoriales-1-paso-vs-2-pasos)
+   - [5.4. Especificación Visual de Badges de Estado Editorial](#54-especificación-visual-de-badges-de-estado-editorial)
+   - [5.5. Catálogo de Componentes UI Reutilizables del CMS](#55-catálogo-de-componentes-ui-reutilizables-del-cms)
+6. [Especificación UI/UX de Módulos Prioridad 2 y Vista de Permisos (CMS-7)](#6-especificación-uiux-de-módulos-prioridad-2-y-vista-de-permisos-cms-7)
+   - [6.1. Módulo de Proyectos (`/admin/projects`)](#61-módulo-de-proyectos-adminprojects)
+   - [6.2. Módulo de Novedades del Home (`/admin/news`)](#62-módulo-de-novedades-del-home-adminnews)
+   - [6.3. Módulo de Alianzas (`/admin/alliances`)](#63-módulo-de-alianzas-adminalliances)
+   - [6.4. Módulo Institucional: Cifras y Directiva (`/admin/institutional`)](#64-módulo-institucional-cifras-y-directiva-admininstitutional)
+   - [6.5. Vista Rápida de Asignación de Permisos RBAC (`/admin/permissions`)](#65-vista-rápida-de-asignación-de-permisos-rbac-adminpermissions)
 
 ---
 
@@ -276,3 +294,539 @@ import AreaDirectorProfile from "../../components/components-areas/area-director
 
 ### Paso 4: Validar el despliegue local
 Abra el navegador en `http://localhost:4321/areas/information-technologies` y compruebe que la página renderice el tema oscuro con el color de acento correcto. Compruebe la apertura del modal y la presencia del nuevo campo de selección.
+
+---
+
+## 5. Especificación UI/UX del Panel Administrativo CMS (CMS-3)
+
+Esta sección define la arquitectura de interfaz de usuario, los wireframes de alta fidelidad, el sistema de permisos editoriales y el catálogo de componentes reutilizables para el nuevo Panel Administrativo CMS de UNICODE, dando cumplimiento a los criterios de aceptación de **CMS-3**.
+
+### 5.1. Sistema de Diseño Visual y Paleta Oficial (Tema Oscuro + Verde Neón)
+
+El CMS respeta de manera estricta la guía visual institucional de UNICODE:
+
+*   **Fondo General de la Aplicación:** `#050505` (`bg-[#050505]`).
+*   **Superficie de Tarjetas y Sidebar:** `#0F0F0F` / `#121212` (`bg-[#0F0F0F]`, `bg-[#121212]`).
+*   **Bordes y Separadores:** `#27272a` (`border-zinc-800`), con transiciones a `#3f3f46` (`hover:border-zinc-700`).
+*   **Color de Acento Primario (Verde Neón):** `#75D32D` (`text-unicode`, `bg-unicode`, `border-unicode`).
+*   **Brillo y Énfasis Glow:** `shadow-[0_0_20px_rgba(117,211,45,0.25)]` (`shadow-unicode`).
+*   **Texto Principal:** `#FFFFFF` (`text-white`) con tipografía sans-serif semibold / bold.
+*   **Texto Secundario:** `#A1A1AA` (`text-zinc-400`) y `#71717A` (`text-zinc-500`).
+
+---
+
+### 5.2. Wireframes de Alta Fidelidad
+
+#### 5.2.1. Login Administrativo (`/admin/login`)
+
+Diseño minimalista centrado en pantalla, con degradado radial sutil de verde neón en el fondo y tarjeta blindada con Supabase Auth.
+
+```text
++-----------------------------------------------------------------------+
+|                                                                       |
+|                          [ LOGO UNICODE ]                             |
+|                       PANEL ADMINISTRATIVO                            |
+|               Gestión de Contenido y Convocatorias                    |
+|                                                                       |
+|          +-------------------------------------------------+          |
+|          | Correo Institucional                            |          |
+|          | [ usuario@ccunicode.org                       ] |          |
+|          |                                                 |          |
+|          | Contraseña                                      |          |
+|          | [ ••••••••••••••••••••••••••••••••          [o] ] |          |
+|          |                                                 |          |
+|          | [x] Mantener sesión activa      ¿Olvidaste clave?|          |
+|          |                                                 |          |
+|          | [======== INICIAR SESIÓN EN EL CMS ============] |          |
+|          |  (bg-unicode text-black font-bold rounded-xl)   |          |
+|          +-------------------------------------------------+          |
+|                                                                       |
+|             Centro Cultural UNICODE © 2026 • FIIS - UNI               |
+|                                                                       |
++-----------------------------------------------------------------------+
+```
+
+*   **Comportamiento Interactivo:**
+    *   Al ingresar credenciales, el botón muestra spinner animado y se deshabilita para evitar peticiones duplicadas.
+    *   Si las credenciales fallan, se renderiza un alert con borde rojo (`border-red-500/40 bg-red-500/10 text-red-300`).
+    *   Al autenticar, el middleware lee la tabla `cms_user_permissions` y redirecciona al dashboard cargando en sesión el rol (`role`) y el área (`area_scope`).
+
+---
+
+#### 5.2.2. Layout Base y Sidebar Dinámico por Rol/Área
+
+El panel administrativo implementa una estructura fija de **Sidebar lateral + Header superior + Contenedor de contenido scrollable**. El sidebar adapta sus opciones de forma dinámica según el rol del usuario:
+
+```text
++---------------------------------------------------------------------------------------------------------+
+| [LOGO] UNICODE CMS  |  Área: [ I+D (ID) v ]       Buscar... [Ctrl+K]     |  (🔔 2)  [Foto] Lenin C. (Dir) v |
++---------------------+-----------------------------------------------------------------------------------+
+|  PANEL PRINCIPAL    |  EVENTOS > LISTADO GENERAL                                   [ + Crear Evento ]   |
+|  * Dashboard        |                                                                                   |
+|  * Eventos          |  [ Todos (14) ] [ Publicados (8) ] [ En Revisión (3) ] [ Borradores (2) ] [ Arch. (1) ] |
+|  * Convocatoria     |  -------------------------------------------------------------------------------  |
+|  * Proyectos        |  Buscar: [ Escribe título...      ]  Tipo: [ Todos v ]  Área: [ I+D v ]  Ordenar [v]  |
+|  * Alianzas         |                                                                                   |
+|                     |  +-----------------------------------------------------------------------------+  |
+|  SUPERVISIÓN (Dir)  |  | BANNER | TÍTULO Y TOPIC      | ÁREA | TIPO     | ESTADO      | ACCIONES       |  |
+|  * Pendientes [ 3 ] |  |--------+---------------------+------+----------+-------------+----------------|  |
+|  * Auditoría Logs   |  | [Img]  | IA Summit 2026      | ID   | Próximo  | [PUBLICADO] | [...] [Editar] |  |
+|                     |  | [Img]  | Taller Micro-SaaS   | ID   | Próximo  | [EN REVIS.] | [Aprobar][Ed.] |  |
+|  CONFIGURACIÓN      |  | [Img]  | Hackathon Web3      | ID   | Realiz.  | [BORRADOR]  | [...] [Editar] |  |
+|  * Mi Perfil        |  +-----------------------------------------------------------------------------+  |
+|  [-> Cerrar Sesión] |  Mostrando 1 - 3 de 14 resultados                         < Página [ 1 ] de 5 >   |
++---------------------+-----------------------------------------------------------------------------------+
+```
+
+##### Diferenciación del Menú por Rol:
+1.  **Directores y DCC (`role: 'approver' | 'admin'`, `can_publish_direct: true`):**
+    *   Visualizan el módulo de **"Supervisión"** con la bandeja **"Pendientes de Aprobación"** con badge numérico en tiempo real.
+    *   Pueden cambiar el selector superior de Área (`area_scope: 'ALL'` en DCC/Presidencia o selector de su área asignada).
+    *   Tienen acceso a la configuración de Convocatoria (`recruitment_config`) y auditoría.
+2.  **Delegados de Área (`role: 'editor' / 'area_delegate'`, `can_publish_direct: false`):**
+    *   Visualizan únicamente los módulos operativos asignados a su área (Eventos, Proyectos, Alianzas).
+    *   **No visualizan** la bandeja de aprobación ni botones de publicación directa.
+    *   El selector de área permanece bloqueado en su área asignada (ej. `Área: Académica (ACD)`).
+
+---
+
+#### 5.2.3. Módulo de Eventos: Formulario de Creación / Edición (`/admin/events/[id]`)
+
+Estructurado en un formulario de dos columnas en escritorio (campos principales a la izquierda, metadatos y acciones editoriales a la derecha):
+
+```text
++---------------------------------------------------------------------------------------------------------+
+| <- Volver a Eventos    |  Editando: "Frontiers of AI Summit 2026"                 Estado actual: [BORRADOR] |
++---------------------------------------------------------------------------------------------------------+
+| [ COLUMNA PRINCIPAL - 68% ]                              | [ BARRA LATERAL EDITORIAL - 32% ]             |
+|                                                          |                                               |
+|  1. INFORMACIÓN BÁSICA                                   |  PANEL DE PUBLICACIÓN                         |
+|  Título del Evento *                                     |  Área Propietaria: [ I+D (ID)               v]|
+|  [ Frontiers of AI Summit 2026                         ] |  Tipo de Evento:   (o) Próximo  ( ) Realizado |
+|                                                          |  Destacar en Home: [X] Mostrar en carrusel    |
+|  Slug (URL amigable):                                    |  Orden en Home:    [ 1                     ]  |
+|  [ ccunicode.org/events/frontiers-of-ai-summit-2026   ] |                                               |
+|                                                          |  ESTADO Y ACCIONES EDITORIALES                |
+|  Subtítulo o Topic:                                      |  +-----------------------------------------+  |
+|  [ Tendencias globales en Inteligencia Artificial Gener ]|  | CASO A: VISTA DIRECTOR / DCC            |  |
+|                                                          |  | [=========== PUBLICAR AHORA ===========] |  |
+|  Descripción General (Markdown / Enriquecida):          |  |  (bg-unicode text-black font-bold)      |  |
+|  +-----------------------------------------------------+ |  |                                         |  |
+|  | [B] [I] [H2] [Link] [Lista]                         | |  | [ Guardar Borrador ]  [ Vista Previa ]  |  |
+|  | Un espacio de debate académico con speakers...      | |  +-----------------------------------------+  |
+|  +-----------------------------------------------------+ |  | CASO B: VISTA DELEGADO DE ÁREA          |  |
+|                                                          |  | [========== ENVIAR A REVISIÓN =========] |  |
+|  2. FECHA, HORARIO Y LUGAR                               |  |  (bg-amber-400 text-black font-bold)    |  |
+|  Fecha del Evento: [ 2026-12-15 ]  Hora: [ 09:00 AM   ] |  |                                         |  |
+|  Lugar / Plataforma: [ Auditorio FIIS UNI / Híbrido   ] |  | [ Guardar Borrador ]  [ Vista Previa ]  |  |
+|                                                          |  +-----------------------------------------+  |
+|  3. PONENTES / SPEAKERS                                  |                                               |
+|  +-----------------------------------------------------+ |  BANNER PRINCIPAL                             |
+|  | [Foto] Dra. Jane Doe - AI Lead en DeepMind   [Trash]| |  +-----------------------------------------+  |
+|  | [Foto] Ing. Carlos Ruiz - Senior Dev en AWS  [Trash]| |  |                                         |  |
+|  | [ + Añadir Ponente ]                                | |  |         [ Drop imagen aquí ]            |  |
+|  +-----------------------------------------------------+ |  |    JPG, PNG, WebP (Máx. 2MB, 16:9)     |  |
+|                                                          |  +-----------------------------------------+  |
+|  4. ENLACE DE INSCRIPCIÓN / ENTRADAS                     |                                               |
+|  [ https://forms.gle/evento-ai-unicode                ] |  Auditoría: Creado por LC hace 2 horas       |
++---------------------------------------------------------------------------------------------------------+
+```
+
+---
+
+#### 5.2.4. Módulo de Convocatoria (`/admin/call`)
+
+Interfaz orientada a interruptores globales y control de fechas críticas sin necesidad de editar código:
+
+```text
++---------------------------------------------------------------------------------------------------------+
+| DASHBOARD CMS > PARÁMETROS PÚBLICOS DE CONVOCATORIA                                                     |
++---------------------------------------------------------------------------------------------------------+
+|                                                                                                         |
+|  ESTADO MAESTRO DE CONVOCATORIA                                                                         |
+|  +---------------------------------------------------------------------------------------------------+  |
+|  |  CONVOCATORIA PÚBLICA ACTIVA:  [ (ON) ACTIVA ]   Modo actual: [ INSCRIPCIONES ABIERTAS ]          |  |
+|  |  Al apagar el switch, la página pública /call muestra el banner de "Convocatoria Cerrada".         |  |
+|  +---------------------------------------------------------------------------------------------------+  |
+|                                                                                                         |
+|  FECHAS DEL CRONOGRAMA                                                                                  |
+|  Fecha de Apertura: [ 2026-11-01 00:00 ]   Fecha de Cierre Oficial: [ 2026-11-30 23:59 ]                |
+|  Fecha de Prórroga Extrema: [ 2026-12-05 23:59 ]   (Dejar vacío si no aplica prórroga)                  |
+|                                                                                                         |
+|  ETAPAS VISIBLES EN EL ROADMAP DE /call                                                                 |
+|  +---------------------------------------------------------------------------------------------------+  |
+|  | # | NOMBRE DE LA ETAPA       | FECHA INICIO | FECHA FIN  | ESTADO ACTUAL | ACCIONES               |  |
+|  |---+--------------------------+--------------+------------+---------------+------------------------|  |
+|  | 1 | Recepción de Postulantes | 01 Nov 2026  | 15 Nov 2026| [COMPLETADA]  | [Editar]               |  |
+|  | 2 | Entrevistas Individuales | 16 Nov 2026  | 25 Nov 2026| [EN CURSO]    | [Editar]               |  |
+|  | 3 | Publicación de Elegidos  | 26 Nov 2026  | 30 Nov 2026| [PENDIENTE]   | [Editar]               |  |
+|  +---------------------------------------------------------------------------------------------------+  |
+|  [ + Añadir Etapa al Cronograma ]                                                                       |
+|                                                                                                         |
+|  REQUISITOS Y PERFILES POR ÁREA (Acordeón de configuración rápida)                                      |
+|  > Área de Investigación y Desarrollo (ID)                 [ 12 Postulantes registrados ] [Configurar v]|
+|  > Área de Dirección de Creación y Contenido (DCC)         [ 18 Postulantes registrados ] [Configurar v]|
+|  > Área Académica (ACD)                                    [ 9 Postulantes registrados  ] [Configurar v]|
+|                                                                                                         |
+|  [============ GUARDAR CAMBIOS DE CONVOCATORIA (DCC / Dirección) ============]                          |
++---------------------------------------------------------------------------------------------------------+
+```
+
+---
+
+### 5.3. Matriz de Permisos y Flujos Editoriales: 1 Paso vs 2 Pasos
+
+Para garantizar calidad de contenido sin burocracia innecesaria, se formalizan las decisiones cerradas de la issue:
+
+```mermaid
+flowchart TD
+    subgraph Delegado ["Delegado de Área (area_delegate / editor)"]
+        D1["Crea o Edita Contenido"] --> D2["Guardar Borrador (draft)"]
+        D1 --> D3["Enviar a Revisión (pending_review)"]
+    end
+
+    subgraph Revision ["Bandeja de Pendientes (Directores / DCC)"]
+        D3 --> R1{"¿Cumple estándares de redacción, imagen y fechas?"}
+        R1 -- "No: Solicitar Correcciones" --> D2
+        R1 -- "Sí: Aprobar" --> P1["Publicado en ccunicode.org (published)"]
+    end
+
+    subgraph Directores ["Director de Área / DCC (approver / admin)"]
+        DIR1["Crea o Edita Contenido"] --> DIR2["Guardar Borrador (draft)"]
+        DIR1 -->|Flujo de 1 Paso| P1
+        P1 --> ARCH["Archivar cuando concluya (archived)"]
+    end
+```
+
+| Rol del Usuario | `can_publish_direct` | Acciones Permitidas en Formulario | Flujo Editorial |
+| :--- | :--- | :--- | :--- |
+| **Director de Área** | `true` | • `Guardar Borrador`<br>• `Publicar Directamente`<br>• `Archivar` | **1 Paso**: Publica de forma autónoma para su área. |
+| **DCC (Comunicación)** | `true` | • `Guardar Borrador`<br>• `Publicar Directamente`<br>• `Aprobar de Cualquier Área` | **1 Paso**: Control transversal institucional. |
+| **Delegado de Área** | `false` | • `Guardar Borrador`<br>• `Enviar a Revisión` | **2 Pasos**: Su contenido pasa a la bandeja de pendientes del Director. |
+
+---
+
+### 5.4. Especificación Visual de Badges de Estado Editorial
+
+Todos los listados y formularios utilizan los siguientes tokens visuales para identificar el ciclo de vida del contenido:
+
+```text
+[ BORRADOR ]        bg-zinc-800 text-zinc-300 border border-zinc-700
+[ EN REVISIÓN ]     bg-amber-500/10 text-amber-400 border border-amber-500/30 font-semibold animate-pulse
+[ PUBLICADO ]       bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-semibold shadow-sm
+[ ARCHIVADO ]       bg-zinc-900 text-zinc-500 border border-zinc-800/80
+```
+
+| Estado | Token Semántico | Clases Tailwind CSS | Icono / Detalle Visual |
+| :--- | :--- | :--- | :--- |
+| **Borrador (`draft`)** | Neutral / En progreso | `px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-800 text-zinc-300 border border-zinc-700` | Punto gris (`●`) |
+| **En Revisión (`pending_review`)** | Advertencia / Pendiente | `px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/30 flex items-center gap-1.5` | Reloj o punto ámbar parpadeante |
+| **Publicado (`published`)** | Éxito / Activo en Web | `px-2.5 py-1 rounded-full text-xs font-bold bg-[#75D32D]/10 text-[#75D32D] border border-[#75D32D]/30 flex items-center gap-1.5 shadow-[0_0_10px_rgba(117,211,45,0.15)]` | Check verde neón (`✓`) |
+| **Archivado (`archived`)** | Muted / Retirado | `px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-900/80 text-zinc-500 border border-zinc-800` | Caja o archivo (`📁`) |
+
+---
+
+### 5.5. Catálogo de Componentes UI Reutilizables del CMS
+
+Para garantizar coherencia y velocidad durante la fase de maquetación en **CMS-11**, se estandariza el siguiente catálogo de componentes:
+
+#### 1. Botón Primario (Acción Principal / Publicar)
+Forma de píldora con verde neón corporativo, texto en contraste negro y sombra con resplandor neón:
+```html
+<button class="bg-unicode text-black font-bold px-6 py-2.5 rounded-full hover:bg-[#86ea35] transition-all duration-200 text-sm shadow-unicode hover:shadow-[0_0_20px_rgba(117,211,45,0.4)] flex items-center justify-center gap-2 cursor-pointer">
+  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+  Publicar Directamente
+</button>
+```
+
+#### 2. Botón Secundario / Outline (Guardar Borrador / Vista Previa)
+```html
+<button class="border border-zinc-700 hover:border-zinc-500 text-zinc-300 hover:text-white font-semibold px-5 py-2.5 rounded-full transition-all duration-200 text-sm bg-zinc-900/50 flex items-center gap-2 cursor-pointer">
+  Guardar Borrador
+</button>
+```
+
+#### 3. Botón de Enviar a Revisión (Delegados de Área)
+```html
+<button class="bg-amber-400 text-black font-bold px-6 py-2.5 rounded-full hover:bg-amber-300 transition-all duration-200 text-sm shadow-md flex items-center gap-2 cursor-pointer">
+  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+  Enviar a Revisión
+</button>
+```
+
+#### 4. Campo de Texto (Input) y Área de Texto (Textarea)
+Superficie oscura, bordes suaves y foco reactivo al verde neón:
+```html
+<div class="flex flex-col gap-1.5 w-full">
+  <label for="event_title" class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Título del Evento *</label>
+  <input 
+    type="text" 
+    id="event_title" 
+    placeholder="Ej. Conferencia Anual de Ciberseguridad" 
+    class="w-full bg-[#111111] border border-zinc-800 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-unicode focus:ring-1 focus:ring-unicode transition-all"
+  />
+</div>
+```
+
+#### 5. Selector Desplegable (Select)
+```html
+<div class="flex flex-col gap-1.5 w-full">
+  <label for="event_area" class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Área Responsable *</label>
+  <select 
+    id="event_area" 
+    class="w-full bg-[#111111] border border-zinc-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-unicode focus:ring-1 focus:ring-unicode transition-all appearance-none cursor-pointer"
+  >
+    <option value="ID">Investigación y Desarrollo (ID)</option>
+    <option value="DCC">Dirección de Comunicación y Contenido (DCC)</option>
+    <option value="ACD">Académica (ACD)</option>
+    <option value="GTH">Gestión del Talento Humano (GTH)</option>
+    <option value="RRPP">Relaciones Públicas (RRPP)</option>
+  </select>
+</div>
+```
+
+#### 6. Contenedor de Tarjeta Administrativa (Dashboard Card)
+```html
+<div class="bg-[#0F0F0F] border border-zinc-800/80 hover:border-zinc-700/80 rounded-2xl p-6 transition-all duration-300">
+  <!-- Contenido interno -->
+</div>
+```
+
+#### 7. Modal Nativo de Diálogo de Confirmación (Despublicar / Rechazar / Eliminar)
+```html
+<dialog id="confirm_modal" class="bg-[#121212] border border-zinc-800 text-white rounded-2xl p-6 max-w-md w-full backdrop:bg-black/80 backdrop:backdrop-blur-sm shadow-2xl">
+  <h3 class="text-lg font-bold text-white mb-2">¿Confirmar publicación?</h3>
+  <p class="text-sm text-zinc-400 mb-6 leading-relaxed">Este evento será visible de inmediato en la cartelera pública de ccunicode.org.</p>
+  <div class="flex justify-end gap-3">
+    <button onclick="this.closest('dialog').close()" class="px-4 py-2 rounded-full border border-zinc-700 text-zinc-300 text-sm font-semibold hover:bg-zinc-800">Cancelar</button>
+    <button class="px-5 py-2 rounded-full bg-unicode text-black text-sm font-bold shadow-unicode hover:bg-[#86ea35]">Confirmar</button>
+  </div>
+</dialog>
+```
+
+---
+
+## 6. Especificación UI/UX de Módulos Prioridad 2 y Vista de Permisos (CMS-7)
+
+Esta sección complementa la Sección 5 definiendo los wireframes de alta fidelidad, controles específicos y reglas de acceso visual para los módulos de **Prioridad 2** (`cms_projects`, `cms_news`, `cms_alliances`, `cms_metrics`, `cms_board_members`) y la vista de administración rápida de permisos RBAC (`cms_user_permissions`), dando cumplimiento a los criterios de aceptación de **CMS-7**.
+
+Todos los módulos reutilizan el **Layout Base**, **Sidebar Dinámico**, **Badges de Estado Editorial** (`Borrador`, `En Revisión`, `Publicado`, `Archivado`), **Flujo Dual (1 Paso vs 2 Pasos)** y **Componentes UI** definidos en la Sección 5.
+
+---
+
+### 6.1. Módulo de Proyectos (`/admin/projects`)
+
+Permite gestionar el portafolio tecnológico mostrado en `/projects` y en las páginas individuales `/areas/*` (`cms_projects`), reemplazando los mocks estáticos de `src/data/projects.ts`.
+
+*   **Control de Acceso Visual:**
+    *   `Admin` / `DCC` (`area_scope = 'ALL'`): Visualizan y publican proyectos de todas las áreas (1 paso).
+    *   `Director` (`area_scope = '<AREA>'`): Visualiza su área, aprueba envíos de delegados y publica directamente (1 paso).
+    *   `Delegado` (`area_scope = '<AREA>'`): Crea/edita borradores de su área y los envía a revisión (2 pasos).
+
+#### 6.1.1. Listado de Proyectos (`/admin/projects`)
+
+```text
++---------------------------------------------------------------------------------------------------------+
+| PROYECTOS > CATÁLOGO POR ÁREA                                                      [ + Nuevo Proyecto ] |
++---------------------------------------------------------------------------------------------------------+
+|  [ Todos (12) ] [ Publicados (7) ] [ En Revisión (2) ] [ Borradores (2) ] [ Archivados (1) ]            |
+|  -----------------------------------------------------------------------------------------------------  |
+|  Buscar: [ Nombre o stack... ]  Área: [ Todas / ID v ]  Estado Op.: [ Active / Inactive v ]  [★ Dest.]  |
+|                                                                                                         |
+|  +---------------------------------------------------------------------------------------------------+  |
+|  | MINIATURA | TÍTULO Y STACK        | ÁREA / BADGE | OP. STATUS | DEST. | EDITORIAL     | ACCIONES  |  |
+|  |-----------+-----------------------+--------------+------------+-------+---------------+-----------|  |
+|  | [WebP]    | Plataforma CMS        | ID / ID      | [Active]   |  [★]  | [PUBLICADO]   | [Editar]  |  |
+|  |           | Astro · TS · Supabase |              |            |       |               |           |  |
+|  | [WebP]    | Bot de Convocatoria   | ID / ID      | [Active]   |  [ ]  | [EN REVISIÓN] | [Aprobar] |  |
+|  | [WebP]    | Campaña Identidad     | DCC / DCC    | [Inactive] |  [ ]  | [BORRADOR]    | [Editar]  |  |
+|  +---------------------------------------------------------------------------------------------------+  |
++---------------------------------------------------------------------------------------------------------+
+```
+
+#### 6.1.2. Formulario de Creación / Edición (`/admin/projects/[id]`)
+
+```text
++---------------------------------------------------------------------------------------------------------+
+| <- Volver a Proyectos  |  Editando: "Plataforma CMS Unicode"                      Estado: [BORRADOR]    |
++---------------------------------------------------------------------------------------------------------+
+| [ COLUMNA PRINCIPAL - 68% ]                              | [ BARRA LATERAL EDITORIAL - 32% ]             |
+|                                                          |                                               |
+|  1. IDENTIDAD Y DESCRIPCIÓN                              |  CONFIGURACIÓN Y FILTROS                      |
+|  Título (`title`) *                                      |  Área Propietaria (`area_scope`): [ ID    v ] |
+|  [ Plataforma CMS Unicode                              ] |  Badge Facultad (`faculty_badge`): [ ID     ] |
+|                                                          |  Estado Operativo (`project_status`):         |
+|  Slug (`slug`) *                                         |  (o) Active (Verde)   ( ) Inactive (Rojo)     |
+|  [ plataforma-cms-unicode                              ] |  Categoría (`category`): [ Destacado        ] |
+|                                                          |  [X] Destacar en Slider (`is_featured`)       |
+|  Resumen Tarjeta (`description` - máx. 3 líneas) *       |  Orden de grilla (`display_order`): [ 1    ]  |
+|  [ Sistema modular para gestionar contenido...         ] |                                               |
+|                                                          |  ACCIONES EDITORIALES (Según Rol)             |
+|  Descripción Extendida Modal (`long_description`)        |  +-----------------------------------------+  |
+|  [ Detalle técnico completo para project-modal...      ] |  | Director/DCC: [ PUBLICAR DIRECTAMENTE ] |  |
+|                                                          |  | Delegado:     [ ENVIAR A REVISIÓN     ] |  |
+|  2. TECNOLOGÍAS Y ENLACES                                |  | Ambos:        [ Guardar Borrador      ] |  |
+|  Tech Stack (`tech_stack[]` - chips separables):         |  +-----------------------------------------+  |
+|  [ Astro x ] [ TypeScript x ] [ Supabase x ] [ + Add   ] |                                               |
+|  URL Externa (`external_url`): [ https://...           ] |  MINIATURA PRINCIPAL (`projects-media`)       |
+|  Repositorio (`repo_url`):     [ https://github.com/... ]|  +-----------------------------------------+  |
+|                                                          |  | [ Drop imagen WebP/PNG (Máx. 5MB) ]       |  |
+|  3. EQUIPO (`team` JSONB) Y CAPTURAS (`screenshots[]`)   |  +-----------------------------------------+  |
+|  +-----------------------------------------------------+ |  Posición CSS (`image_position`):             |
+|  | [Foto] Ana Pérez (Lead) · linkedin.com/in/...  [x]  | |  [ center | top | bottom | left | right v ] |
+|  | [ + Añadir Integrante ]                             | |                                               |
+|  +-----------------------------------------------------+ |  GALERÍA DEL MODAL (`screenshots[]`)          |
+|  Capturas: [Img 1] [Img 2] [ + Subir Captura ]           |  Hasta 4 capturas para columnas del modal.    |
++---------------------------------------------------------------------------------------------------------+
+```
+
+---
+
+### 6.2. Módulo de Novedades del Home (`/admin/news`)
+
+Permite curar las tarjetas del carrusel **Novedades** en la página principal (`src/components/components-home/news.astro`, tabla `cms_news`).
+
+*   **Control de Acceso Visual:** Módulo visible **exclusivamente para `Admin` y `DCC`** (`area_scope = 'ALL'`). Directores y Delegados de otras áreas no visualizan esta sección en el Sidebar.
+
+```text
++---------------------------------------------------------------------------------------------------------+
+| NOVEDADES HOME > CARRUSEL PRINCIPAL                                                 [ + Nueva Novedad ] |
++---------------------------------------------------------------------------------------------------------+
+|  LISTADO ORDENADO POR CARRUSEL (`display_order`)                                                        |
+|  +---------------------------------------------------------------------------------------------------+  |
+|  | ORDEN | ORIGEN (`source_type`) | TÍTULO VISIBLE          | CTA / DESTINO    | ACTIVA | EDITORIAL  |  |
+|  |-------+------------------------+-------------------------+------------------+--------+------------|  |
+|  | [ 1 ] | [Evento]  cms_events   | Frontiers AI Summit     | Ver detalles     | [ ON ] | [PUBLICADO]|  |
+|  | [ 2 ] | [Proyecto] cms_projects| Sistema de Convocatoria | Conocer más      | [ ON ] | [PUBLICADO]|  |
+|  | [ 3 ] | [Custom]  Manual       | Alianza Estratégica UNI | Leer comunicado  | [OFF ] | [BORRADOR] |  |
+|  +---------------------------------------------------------------------------------------------------+  |
+|                                                                                                         |
+|  MODAL / PANEL DE EDICIÓN DE NOVEDAD                                                                    |
+|  +---------------------------------------------------------------------------------------------------+  |
+|  | Tipo de Origen (`source_type`):  (o) Evento Existente   ( ) Proyecto Existente   ( ) Personalizada|  |
+|  |                                                                                                   |  |
+|  | * Si elige Evento/Proyecto: Selector (`event_id` / `project_id`): [ Frontiers AI Summit 2026  v ] |  |
+|  |   -> Los campos Título, Descripción e Imagen muestran "Heredado automáticamente (editable)"         |  |
+|  | * Si elige Personalizada (`custom`): `title`, `description` e `image_url` pasan a obligatorios.   |  |
+|  |                                                                                                   |  |
+|  | Texto Botón (`cta_label`): [ Ver detalles         ]   URL (`cta_url`): [ /events                ] |  |
+|  | Orden (`display_order`):   [ 1 ]                      Visible (`is_active`): [ (ON) Activa ]      |  |
+|  |                                                                                                   |  |
+|  |                                         [ Guardar Borrador ]   [ Publicar Directamente (DCC/Adm) ]|  |
+|  +---------------------------------------------------------------------------------------------------+  |
+```
+
+---
+
+### 6.3. Módulo de Alianzas (`/admin/alliances`)
+
+Administra los logotipos y enlaces del marquee infinito en `src/components/components-home/alliances.astro` (`cms_alliances`), almacenando logos en el bucket `alliances-logos` (WebP/PNG, máx. 2 MB).
+
+*   **Control de Acceso Visual:** Visible para **`Admin`, `DCC` y área `RRPP`** (Director de RRPP publica en 1 paso; Delegado de RRPP envía a revisión en 2 pasos).
+
+```text
++---------------------------------------------------------------------------------------------------------+
+| ALIANZAS > ORGANIZACIONES ALIADAS                                                   [ + Nueva Alianza ] |
++---------------------------------------------------------------------------------------------------------+
+|  [ COLUMNA LISTADO - 55% ]                               | [ EDITOR Y CALIBRACIÓN EN VIVO - 45% ]        |
+|                                                          |                                               |
+|  +-----------------------------------------------------+ |  EDITANDO ALIANZA: "Data Science Research"    |
+|  | ORDEN | LOGO   | ORGANIZACIÓN       | ESC. | ESTADO | |  Nombre (`name`) *: [ Data Science Research ] |
+|  |-------+--------+--------------------+------+--------| |  Slug (`slug`) *:     [ data-science-res... ] |
+|  | [ 1 ] | [Img]  | Data Science Peru  | 0.85 | [PUB.] | |  Web (`website_url`): [ https://example.org ] |
+|  | [ 2 ] | [Img]  | Cibersec UNI       | 1.80 | [PUB.] | |  Logo (`alliances-logos`): [ Subir PNG/WebP ] |
+|  | [ 3 ] | [Img]  | Lead UTP           | 2.80 | [REV.] | |                                               |
+|  +-----------------------------------------------------+ |  CALIBRACIÓN VISUAL PARA MARQUEE              |
+|                                                          |  Escala (`logo_scale`: 0.50 - 3.50): [ 0.85 ]  |
+|  VISTA PREVIA SIMULADA DEL MARQUEE (`alliances.astro`)   |  |-----●-------------------------|           |
+|  +-----------------------------------------------------+ |  Brillo (`logo_brightness`: 50 - 300%): [ 200 ] |
+|  |  Fondo #050505 | Así lucirá junto a los otros logos:| |  |----------------●--------------|           |
+|  |   [ Logo A ]     [ *LOGO EDITADO* ]     [ Logo C ]  | |                                               |
+|  +-----------------------------------------------------+ |  Orden (`display_order`): [ 1 ] [X] Vigente   |
+|                                                          |  [ Guardar Borrador ] [ Publicar / Revisión ] |
++---------------------------------------------------------------------------------------------------------+
+```
+
+---
+
+### 6.4. Módulo Institucional: Cifras y Directiva (`/admin/institutional`)
+
+Unifica la administración de métricas de impacto (`cms_metrics` para `stats.astro`) y perfiles directivos (`cms_board_members` para `presidents.astro` y `area-director-profile.astro`).
+
+*   **Control de Acceso Visual:**
+    *   **Pestaña Cifras:** Solo **`Admin` y `DCC`**.
+    *   **Pestaña Directiva:** `Admin` y `DCC` gestionan Presidencia (`president`, `area_scope = 'ALL'`) y Directores/Encargados de todas las áreas; cada **`Director`** gestiona únicamente los registros `director` / `lead` de su propia `area_scope`.
+
+```text
++---------------------------------------------------------------------------------------------------------+
+| INSTITUCIONAL > [ CIFRAS DEL HOME ]  |  [ DIRECTIVA Y ENCARGADOS DE ÁREA ]                               |
++---------------------------------------------------------------------------------------------------------+
+|  PESTAÑA 1: CIFRAS QUE NOS DEFINEN (`cms_metrics` - Solo Admin/DCC)                                     |
+|  +---------------------------+ +---------------------------+ +---------------------------+ +----------+ |
+|  | Clave: active_members     | | Clave: completed_projects | | Clave: events_held        | | years... | |
+|  | Valor (`value_text`):[+70]| | Valor (`value_text`): [ 3]| | Valor (`value_text`): [ 4]| | [ 1 ]    | |
+|  | Etiqueta: [Miembros Act.] | | Etiqueta: [Proyectos]     | | Etiqueta: [Eventos]       | | [Años]   | |
+|  | Icono: [ members      v ] | | Icono: [ projects     v ] | | Icono: [ events       v ] | | [years v]| |
+|  | [X] Activa   Orden: [ 1 ] | | [X] Activa   Orden: [ 2 ] | | [X] Activa   Orden: [ 3 ] | | [X]  [4] | |
+|  +---------------------------+ +---------------------------+ +---------------------------+ +----------+ |
+|                                                          [ Guardar Cambios de Métricas (Publicado) ]    |
+|---------------------------------------------------------------------------------------------------------|
+|  PESTAÑA 2: DIRECTIVA Y ENCARGADOS (`cms_board_members`)                           [ + Añadir Miembro ] |
+|  Filtro Área: [ Todas / Presidencia (ALL) / ID / ACD / GTH / RRPP / DCC / LGE v ]  Periodo: [ 2026 v ]  |
+|  +---------------------------------------------------------------------------------------------------+  |
+|  | FOTO  | NOMBRE Y CARGO             | TIPO        | ÁREA | CORREO (Vínculo Directores) | ACCIONES  |  |
+|  |-------+----------------------------+-------------+------+-----------------------------+-----------|  |
+|  | [Img] | Ana Pérez — Presidenta     | president   | ALL  | president@example.com       | [Editar]  |  |
+|  | [Img] | Carlos Gómez — Director ID | director    | ID   | director.id@example.com     | [Editar]  |  |
+|  | [Img] | Lucía Díaz — Encargada DCC | lead        | DCC  | lead.dcc@example.com        | [Editar]  |  |
+|  +---------------------------------------------------------------------------------------------------+  |
+|  * Al crear/editar: pide `full_name`, `role_title`, `member_type`, `area_scope`, `photo_url`            |
+|    (bucket `institutional-media`), `linkedin_url`, `email`, `term_period`, `display_order`, `is_active`.|
++---------------------------------------------------------------------------------------------------------+
+```
+
+---
+
+### 6.5. Vista Rápida de Asignación de Permisos RBAC (`/admin/permissions`)
+
+Cumple el requerimiento específico de **CMS-7**: una tabla operativa ágil sobre usuarios de `auth.users` y `cms_user_permissions` para asignar `area_scope` y `rol` (`Director` vs. `Delegado` vs. `DCC` vs. `Admin`) y agilizar cambios de directiva.
+
+*   **Control de Acceso Visual:** Visible **exclusivamente para `Admin`** (y opcionalmente lectura/gestión delegada por Presidencia/DCC según políticas de `cms_user_permissions`).
+
+```text
++---------------------------------------------------------------------------------------------------------+
+| CONFIGURACIÓN > GESTIÓN RÁPIDA DE PERMISOS (`cms_user_permissions`)                [ + Vincular Usuario ] |
++---------------------------------------------------------------------------------------------------------+
+|  ℹ Los usuarios registrados en `recruitment_directors` se vinculan automáticamente por correo.          |
+|                                                                                                         |
+|  Buscar correo/nombre: [ user@example.com       ]   Rol: [ Todos v ]   Área: [ Todas v ]  [ Solo Activos]|
+|                                                                                                         |
+|  +---------------------------------------------------------------------------------------------------+  |
+|  | USUARIO (Supabase Auth)      | ROL (`role`)       | ÁREA (`area_scope`) | PUBLICACIÓN | ACTIVO | ACC. |
+|  |------------------------------+--------------------+---------------------+-------------+--------+------|
+|  | admin@example.com            | [ Admin        v ] | [ ALL (Global)  v ] | [ 1 Paso ✓ ]| [ ON ] | [💾] |
+|  | (Admin General)              |                    | *(bloqueado en ALL)*|             |        |      |
+|  |------------------------------+--------------------+---------------------+-------------+--------+------|
+|  | dcc.lead@example.com         | [ DCC          v ] | [ ALL (Global)  v ] | [ 1 Paso ✓ ]| [ ON ] | [💾] |
+|  | (Equipo Comunicación)        |                    |                     |             |        |      |
+|  |------------------------------+--------------------+---------------------+-------------+--------+------|
+|  | director.id@example.com      | [ Director     v ] | [ ID            v ] | [ 1 Paso ✓ ]| [ ON ] | [💾] |
+|  | 🔗 Sync: recruitment_directors|                    | *(ALL deshabilitado)*|             |        |      |
+|  |------------------------------+--------------------+---------------------+-------------+--------+------|
+|  | delegado.acd@example.com     | [ Delegado     v ] | [ ACD           v ] | [ 2 Pasos ⏳]| [ ON ] | [💾] |
+|  | (Editor de Área)             |                    | *(ALL deshabilitado)*| *(bloqueado)*|        |      |
+|  +---------------------------------------------------------------------------------------------------+  |
+|                                                                                                         |
+|  REGLAS DE VALIDACIÓN VISUAL EN LÍNEA (Alineadas a Constraints SQL de CMS-4 / CMS-5):                   |
+|  1. Si `Rol` = `Admin` o `DCC` -> `area_scope` se fija en `ALL` y `Publicación` = `1 Paso` (can_publish=true).|
+|  2. Si `Rol` = `Director` -> `area_scope` exige un área específica (no `ALL`) y `Publicación` = `1 Paso`.|
+|  3. Si `Rol` = `Delegado` -> `area_scope` exige un área específica y `Publicación` se bloquea en `2 Pasos`.|
+|  4. El botón [💾] solo se resalta en verde neón (`bg-unicode text-black`) cuando la fila tiene cambios.  |
++---------------------------------------------------------------------------------------------------------+
+```
+
+> [!NOTE]
+> **Nota de Alineación de Contratos (`CMS-4` vs `CMS-5`):**
+> La tabla de permisos muestra etiquetas legibles en interfaz (`Admin`, `DCC`, `Director`, `Delegado`) desacopladas del valor interno almacenado en PostgreSQL, asegurando compatibilidad tanto con el esquema de `CMS-5` (`'admin' | 'dcc' | 'director' | 'delegate'`) como con los helpers RLS de `CMS-4`.
+
+
