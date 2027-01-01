@@ -11,6 +11,7 @@ import { cmsError } from './client';
 export const CMS_PROTECTED_VIEW_PREFIXES = [
   '/admin/dashboard',
   '/admin/events',
+  '/admin/projects',
   '/admin/call',
   '/admin/reviews',
 ] as const;

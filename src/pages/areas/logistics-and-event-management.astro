@@ -1,7 +1,16 @@
 ---
+export const prerender = false;
+
 import Layout from "../../layouts/Layout.astro";
 import Navbar from "../../components/navbar.astro";
 import HeroAreaIndividual from "../../components/components-areas/hero-area-individual.astro";
+import { listPublicCmsProjects } from "../../lib/cms/projects-service";
+import { CMS_CACHE_HEADERS } from "../../types/cms";
+
+Astro.response.headers.set(
+    "Cache-Control",
+    CMS_CACHE_HEADERS.PUBLIC_DYNAMIC["Cache-Control"],
+);
 
 const whatWeLookForData = [
     "Estudiantes con ganas de organizar y ser parte activa de la ejecución de los eventos de UNICODE.",
@@ -27,9 +36,7 @@ const whatYouWinData = [
     "Formación práctica en organización, coordinación y trabajo bajo presión.",
 ];
 
-import { projects } from "../../data/projects";
-
-const projectsData = projects.filter((p) => p.area === "lge");
+const projectsData = await listPublicCmsProjects({ area: "LGE" });
 
 const directorsData = [
     {

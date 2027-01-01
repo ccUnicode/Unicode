@@ -35,11 +35,16 @@
       >
         SGA Unicode
       </h2>
+      <div
+        id="modal-project-tech-stack"
+        class="hidden flex-wrap justify-center gap-2 mt-4"
+      >
+      </div>
     </div>
 
     <div id="modal-grid-container" class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-12 items-stretch">
-      <div 
-        id="modal-desc-container" 
+      <div
+        id="modal-desc-container"
         class="border border-zinc-800 bg-[#0d0d0d] rounded-3xl p-10 md:p-12 col-span-1 md:col-span-2 transition-all duration-300"
       >
         <h3 class="text-unicode text-xl mb-4 font-bold">Descripción</h3>
@@ -78,6 +83,7 @@
     </div>
 
     <div
+      id="modal-team-section"
       class="bg-[#111111] border border-zinc-800 rounded-3xl p-6 md:p-16 mb-8"
     >
       <h3 class="text-center text-3xl font-bold text-white mb-10">
@@ -88,18 +94,28 @@
         id="modal-project-team"
         class="flex flex-wrap justify-center gap-y-10 gap-x-3 md:gap-x-12 text-center"
       >
-        <!-- JS Team injected here -->
+        <!-- JS Team injected safely via DOM nodes -->
       </div>
     </div>
 
-    <div class="flex justify-center mt-8">
+    <div id="modal-links-container" class="flex flex-wrap justify-center gap-4 mt-8">
       <a
         id="modal-project-link"
         href="#"
         target="_blank"
+        rel="noopener noreferrer"
         class="px-8 py-3 bg-unicode text-black font-bold rounded-full hover:bg-unicode/90 transition-all hover:scale-105 active:scale-95 text-sm md:text-base shadow-[0_0_15px_rgba(117,211,45,0.3)] text-center"
       >
         Click aquí para conocer SGA Unicode
+      </a>
+      <a
+        id="modal-project-repo-link"
+        href="#"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="hidden px-8 py-3 border border-zinc-700 text-zinc-200 font-bold rounded-full hover:border-unicode hover:text-unicode transition-all text-sm md:text-base text-center"
+      >
+        Ver repositorio
       </a>
     </div>
   </div>
@@ -132,138 +148,279 @@
 </style>
 
 <script>
+  import type { PublicProjectItem } from "../../types/cms";
+
+  function isSafeHref(raw: string): boolean {
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      return false;
+    }
+  }
+
+  function normalizeLinkedInHref(raw?: string | null): string | null {
+    if (!raw || typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (/^https?:\/\//i.test(trimmed)) {
+      return isSafeHref(trimmed) ? trimmed : null;
+    }
+    const cleanSlug = trimmed.replace(/^\/+/, "");
+    if (!cleanSlug || cleanSlug.includes(" ")) return null;
+    return `https://linkedin.com/in/${cleanSlug}`;
+  }
+
+  function buildAvatarFallbackSvg(): SVGSVGElement {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "w-8 h-8 md:w-10 md:h-10 text-zinc-600");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "currentColor");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute(
+      "d",
+      "M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z",
+    );
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function buildLinkedInIconSvg(): SVGSVGElement {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "w-3.5 h-3.5 text-[#0077B5] shrink-0");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "currentColor");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute(
+      "d",
+      "M19 0h-14c-2.761 0-5 2.239-5 5v14c0 2.761 2.239 5 5 5h14c2.762 0 5-2.239 5-5v-14c0-2.761-2.238-5-5-5zm-11 19h-3v-11h3v11zm-1.5-12.268c-.966 0-1.75-.79-1.75-1.764s.784-1.764 1.75-1.764 1.75.79 1.75 1.764-.783 1.764-1.75 1.764zm13.5 12.268h-3v-5.604c0-3.368-4-3.113-4 0v5.604h-3v-11h3v1.765c1.396-2.586 7-2.777 7 2.476v6.759z",
+    );
+    svg.appendChild(path);
+    return svg;
+  }
+
   function initModals() {
     const triggers = document.querySelectorAll(".js-open-project-modal");
-    const modal = document.getElementById("project-modal") as HTMLDialogElement;
+    const modal = document.getElementById("project-modal") as HTMLDialogElement | null;
     const closeBtn = document.getElementById("close-project-modal");
 
     const titleEl = document.getElementById("modal-project-title");
+    const techStackEl = document.getElementById("modal-project-tech-stack");
     const descEl = document.getElementById("modal-project-desc");
     const descContainer = document.getElementById("modal-desc-container");
     const screenshotsWrapper = document.getElementById("modal-screenshots-wrapper");
-    const img1El = document.getElementById(
-      "modal-screenshot-1",
-    ) as HTMLImageElement;
-    const img2El = document.getElementById(
-      "modal-screenshot-2",
-    ) as HTMLImageElement;
+    const img1El = document.getElementById("modal-screenshot-1") as HTMLImageElement | null;
+    const img2El = document.getElementById("modal-screenshot-2") as HTMLImageElement | null;
     const img1Container = document.getElementById("modal-screenshot-1-container");
     const img2Container = document.getElementById("modal-screenshot-2-container");
-    
+
+    const teamSection = document.getElementById("modal-team-section");
     const teamContainer = document.getElementById("modal-project-team");
-    const linkEl = document.getElementById(
-      "modal-project-link",
-    ) as HTMLAnchorElement;
+    const linkEl = document.getElementById("modal-project-link") as HTMLAnchorElement | null;
+    const repoLinkEl = document.getElementById(
+      "modal-project-repo-link",
+    ) as HTMLAnchorElement | null;
 
     if (!modal) return;
 
     triggers.forEach((btn) => {
+      if (btn.getAttribute("data-modal-bound") === "true") return;
+      btn.setAttribute("data-modal-bound", "true");
+
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         const projectData = btn.getAttribute("data-project");
-        if (projectData) {
-          const project = JSON.parse(projectData);
+        if (!projectData) return;
 
-          if (titleEl) titleEl.textContent = project.title;
-          if (descEl)
-            descEl.textContent = project.longDescription || project.description;
+        let project: PublicProjectItem;
+        try {
+          project = JSON.parse(projectData) as PublicProjectItem;
+        } catch {
+          return;
+        }
 
-          const screenshots = project.screenshots || [];
-          const numScreens = screenshots.length;
+        if (titleEl) titleEl.textContent = project.title;
+        if (descEl) {
+          descEl.textContent = project.longDescription || project.description;
+        }
 
-          // Reset classes before applying new layout
-          if (descContainer) {
-            descContainer.classList.remove("md:col-span-1", "md:col-span-2");
-          }
-          if (screenshotsWrapper) {
-            screenshotsWrapper.classList.remove("md:col-span-1", "md:col-span-2", "grid-cols-1", "md:grid-cols-2", "hidden");
-            screenshotsWrapper.classList.add("grid");
-          }
-
-          if (numScreens === 1) {
-            // Layout: Description (left), Photo (right)
-            if (descContainer) descContainer.classList.add("md:col-span-1");
-            if (screenshotsWrapper) {
-              screenshotsWrapper.classList.add("md:col-span-1", "grid-cols-1");
-            }
-            if (img1El) {
-              img1El.src = screenshots[0];
-              img1Container?.classList.remove("hidden");
-            }
-            img2Container?.classList.add("hidden");
-          } else if (numScreens >= 2) {
-            // Layout: Description (full width), Photos (2 cols below)
-            if (descContainer) descContainer.classList.add("md:col-span-2");
-            if (screenshotsWrapper) {
-              screenshotsWrapper.classList.add("md:col-span-2", "grid-cols-1", "md:grid-cols-2");
-            }
-            if (img1El) {
-              img1El.src = screenshots[0];
-              img1Container?.classList.remove("hidden");
-            }
-            if (img2El) {
-              img2El.src = screenshots[1];
-              img2Container?.classList.remove("hidden");
+        if (techStackEl) {
+          techStackEl.innerHTML = "";
+          const stack = Array.isArray(project.techStack) ? project.techStack : [];
+          if (stack.length > 0) {
+            techStackEl.classList.remove("hidden");
+            techStackEl.classList.add("flex");
+            for (const tech of stack) {
+              const pill = document.createElement("span");
+              pill.className =
+                "px-3 py-1 rounded-full text-xs font-semibold bg-unicode/10 text-unicode border border-unicode/30";
+              pill.textContent = tech;
+              techStackEl.appendChild(pill);
             }
           } else {
-            if (descContainer) descContainer.classList.add("md:col-span-2");
-            screenshotsWrapper?.classList.add("hidden");
+            techStackEl.classList.add("hidden");
+            techStackEl.classList.remove("flex");
           }
-
-          if (linkEl) {
-            linkEl.href = project.link || "#";
-            linkEl.textContent = `Click aquí para conocer ${project.title}`;
-          }
-
-          if (teamContainer) {
-            teamContainer.innerHTML = "";
-            const team = project.team || [];
-            team.forEach((member: any) => {
-              teamContainer.innerHTML += `
-                <div class="flex flex-col items-center group w-[calc(50%-8px)] md:w-[calc(33.33%-32px)] min-w-[130px] max-w-[160px]">
-                 <div class="w-20 h-20 md:w-24 md:h-24 mb-3 md:mb-4 rounded-full overflow-hidden border-2 border-zinc-800 bg-[#1a1a1a] flex items-center justify-center relative shadow-[0_0_15px_rgba(0,0,0,0.5)] group-hover:border-unicode transition-colors duration-300">
-                    <div class="absolute inset-0 bg-gradient-to-t from-unicode/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
-                    ${member.image
-                      ? `<img src="${member.image}" alt="${member.name}" class="w-full h-full object-cover absolute" loading="lazy" />`
-                      : `<svg class="w-8 h-8 md:w-10 md:h-10 text-zinc-600" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z"/></svg>`
-                    }
-                 </div>
-                 <h4 class="text-white font-bold text-xs md:text-base leading-tight">${member.name}</h4>
-                 <div class="flex items-center gap-1 mt-1 text-zinc-400">
-                    <svg class="w-3.5 h-3.5 text-[#0077B5] shrink-0" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M19 0h-14c-2.761 0-5 2.239-5 5v14c0 2.761 2.239 5 5 5h14c2.762 0 5-2.239 5-5v-14c0-2.761-2.238-5-5-5zm-11 19h-3v-11h3v11zm-1.5-12.268c-.966 0-1.75-.79-1.75-1.764s.784-1.764 1.75-1.764 1.75.79 1.75 1.764-.783 1.764-1.75 1.764zm13.5 12.268h-3v-5.604c0-3.368-4-3.113-4 0v5.604h-3v-11h3v1.765c1.396-2.586 7-2.777 7 2.476v6.759z"/>
-                    </svg>
-                     <a href="https://linkedin.com/in/${member.linkedin}" target="_blank" class="text-[10px] md:text-xs hover:text-unicode transition-colors cursor-pointer font-medium">LinkedIn</a>
-                  </div>
-                </div>
-              `;
-            });
-          }
-
-          modal.showModal();
-          document.body.style.overflow = "hidden";
         }
+
+        const screenshots = (project.screenshots || []).filter((url) => isSafeHref(url));
+        const numScreens = screenshots.length;
+
+        if (descContainer) {
+          descContainer.classList.remove("md:col-span-1", "md:col-span-2");
+        }
+        if (screenshotsWrapper) {
+          screenshotsWrapper.classList.remove(
+            "md:col-span-1",
+            "md:col-span-2",
+            "grid-cols-1",
+            "md:grid-cols-2",
+            "hidden",
+          );
+          screenshotsWrapper.classList.add("grid");
+        }
+
+        if (numScreens === 1) {
+          descContainer?.classList.add("md:col-span-1");
+          screenshotsWrapper?.classList.add("md:col-span-1", "grid-cols-1");
+          if (img1El) {
+            img1El.src = screenshots[0];
+            img1El.alt = `${project.title} - captura 1`;
+            img1Container?.classList.remove("hidden");
+          }
+          img2Container?.classList.add("hidden");
+        } else if (numScreens >= 2) {
+          descContainer?.classList.add("md:col-span-2");
+          screenshotsWrapper?.classList.add("md:col-span-2", "grid-cols-1", "md:grid-cols-2");
+          if (img1El) {
+            img1El.src = screenshots[0];
+            img1El.alt = `${project.title} - captura 1`;
+            img1Container?.classList.remove("hidden");
+          }
+          if (img2El) {
+            img2El.src = screenshots[1];
+            img2El.alt = `${project.title} - captura 2`;
+            img2Container?.classList.remove("hidden");
+          }
+        } else {
+          descContainer?.classList.add("md:col-span-2");
+          screenshotsWrapper?.classList.add("hidden");
+        }
+
+        if (linkEl) {
+          if (project.link && isSafeHref(project.link)) {
+            linkEl.href = project.link;
+            linkEl.textContent = `Click aquí para conocer ${project.title}`;
+            linkEl.classList.remove("hidden");
+          } else {
+            linkEl.href = "#";
+            linkEl.classList.add("hidden");
+          }
+        }
+
+        if (repoLinkEl) {
+          if (project.repoUrl && isSafeHref(project.repoUrl)) {
+            repoLinkEl.href = project.repoUrl;
+            repoLinkEl.classList.remove("hidden");
+          } else {
+            repoLinkEl.href = "#";
+            repoLinkEl.classList.add("hidden");
+          }
+        }
+
+        if (teamContainer && teamSection) {
+          teamContainer.innerHTML = "";
+          const team = Array.isArray(project.team) ? project.team : [];
+          if (team.length === 0) {
+            teamSection.classList.add("hidden");
+          } else {
+            teamSection.classList.remove("hidden");
+            for (const member of team) {
+              const card = document.createElement("div");
+              card.className =
+                "flex flex-col items-center group w-[calc(50%-8px)] md:w-[calc(33.33%-32px)] min-w-[130px] max-w-[160px]";
+
+              const avatarWrapper = document.createElement("div");
+              avatarWrapper.className =
+                "w-20 h-20 md:w-24 md:h-24 mb-3 md:mb-4 rounded-full overflow-hidden border-2 border-zinc-800 bg-[#1a1a1a] flex items-center justify-center relative shadow-[0_0_15px_rgba(0,0,0,0.5)] group-hover:border-unicode transition-colors duration-300";
+
+              const overlay = document.createElement("div");
+              overlay.className =
+                "absolute inset-0 bg-gradient-to-t from-unicode/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity";
+              avatarWrapper.appendChild(overlay);
+
+              if (member.image && isSafeHref(member.image)) {
+                const avatarImg = document.createElement("img");
+                avatarImg.src = member.image;
+                avatarImg.alt = member.name;
+                avatarImg.className = "w-full h-full object-cover absolute";
+                avatarImg.loading = "lazy";
+                avatarWrapper.appendChild(avatarImg);
+              } else {
+                avatarWrapper.appendChild(buildAvatarFallbackSvg());
+              }
+
+              const nameHeading = document.createElement("h4");
+              nameHeading.className = "text-white font-bold text-xs md:text-base leading-tight";
+              nameHeading.textContent = member.name;
+
+              card.append(avatarWrapper, nameHeading);
+
+              const linkedinHref = normalizeLinkedInHref(member.linkedin);
+              if (linkedinHref) {
+                const linkedinRow = document.createElement("div");
+                linkedinRow.className = "flex items-center gap-1 mt-1 text-zinc-400";
+                linkedinRow.appendChild(buildLinkedInIconSvg());
+
+                const anchor = document.createElement("a");
+                anchor.href = linkedinHref;
+                anchor.target = "_blank";
+                anchor.rel = "noopener noreferrer";
+                anchor.className =
+                  "text-[10px] md:text-xs hover:text-unicode transition-colors cursor-pointer font-medium";
+                anchor.textContent = "LinkedIn";
+                linkedinRow.appendChild(anchor);
+                card.appendChild(linkedinRow);
+              }
+
+              teamContainer.appendChild(card);
+            }
+          }
+        }
+
+        modal.showModal();
+        document.body.style.overflow = "hidden";
       });
     });
 
-    closeBtn?.addEventListener("click", () => {
-      modal.close();
-      document.body.style.overflow = "";
-    });
+    if (modal.dataset.closeBound !== "true") {
+      modal.dataset.closeBound = "true";
 
-    // Close when clicking outside of modal
-    modal.addEventListener("click", (event) => {
-      const rect = modal.getBoundingClientRect();
-      const isInDialog =
-        rect.top <= event.clientY &&
-        event.clientY <= rect.top + rect.height &&
-        rect.left <= event.clientX &&
-        event.clientX <= rect.left + rect.width;
-      if (!isInDialog) {
+      closeBtn?.addEventListener("click", () => {
         modal.close();
         document.body.style.overflow = "";
-      }
-    });
+      });
+
+      modal.addEventListener("click", (event) => {
+        const rect = modal.getBoundingClientRect();
+        const isInDialog =
+          rect.top <= event.clientY &&
+          event.clientY <= rect.top + rect.height &&
+          rect.left <= event.clientX &&
+          event.clientX <= rect.left + rect.width;
+        if (!isInDialog) {
+          modal.close();
+          document.body.style.overflow = "";
+        }
+      });
+
+      modal.addEventListener("close", () => {
+        document.body.style.overflow = "";
+      });
+    }
   }
 
   initModals();

@@ -1,4 +1,6 @@
 ---
+export const prerender = false;
+
 import Layout from "../layouts/Layout.astro";
 import Navbar from "../components/navbar.astro";
 import ProjectFilters from "../components/components-projects/project-filters.astro";
@@ -6,10 +8,20 @@ import ProjectModal from "../components/components-projects/project-modal.astro"
 import ProjectGrid from "../components/components-projects/project-grid.astro";
 import ProjectHero from "../components/components-projects/project-hero.astro";
 import FeaturedSection from "../components/components-projects/featured-section.astro";
-import { projects, featuredProjects } from "../data/projects";
+import { listPublicCmsProjectsWithSource } from "../lib/cms/projects-service";
+import { CMS_CACHE_HEADERS } from "../types/cms";
 
-const activeProjects = projects.filter((p) => p.status === "Active");
-const activeFeatured = featuredProjects.filter((p) => p.status === "Active");
+Astro.response.headers.set(
+  "Cache-Control",
+  CMS_CACHE_HEADERS.PUBLIC_DYNAMIC["Cache-Control"],
+);
+
+const { projects: publicProjects, source } = await listPublicCmsProjectsWithSource();
+const activeProjects =
+  source === "cms"
+    ? publicProjects
+    : publicProjects.filter((p) => p.status === "Active");
+const activeFeatured = activeProjects.filter((p) => p.isFeatured);
 ---
 
 <Layout title="Proyectos">

@@ -95,9 +95,12 @@ test('resolveSafeCmsRedirect defaults to /admin/dashboard and blocks external, /
   assert.equal(authModule.resolveSafeCmsRedirect('https://evil.example/admin/dashboard'), '/admin/dashboard');
   assert.equal(authModule.resolveSafeCmsRedirect('//evil.example/admin/dashboard'), '/admin/dashboard');
   assert.equal(authModule.resolveSafeCmsRedirect('/admin/events?status=draft'), '/admin/events?status=draft');
+  assert.equal(authModule.resolveSafeCmsRedirect('/admin/projects'), '/admin/projects');
+  assert.equal(authModule.resolveSafeCmsRedirect('/admin/projects?area_scope=ID'), '/admin/projects?area_scope=ID');
   assert.equal(authModule.resolveSafeCmsRedirect('/admin/call'), '/admin/call');
   assert.equal(authModule.resolveSafeCmsRedirect('/admin/reviews'), '/admin/reviews');
   assert.equal(authModule.resolveSafeCmsRedirect('/admin/dashboard'), '/admin/dashboard');
+  assert.equal(middlewareModule.isProtectedCmsViewPath('/admin/projects'), true);
 });
 
 test('login opens /admin/dashboard while keeping Postulaciones (/admin and /admin/recruitment) untouched', async () => {

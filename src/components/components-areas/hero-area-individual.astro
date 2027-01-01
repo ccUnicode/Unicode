@@ -1,18 +1,11 @@
 ---
+import type { PublicProjectItem } from "../../types/cms";
 import AreaRequirement from "./area-requirement.astro";
 import AreaValor from "./area-valor.astro";
 import AreaWinCard from "./area-win-card.astro";
 import AreaDirectorProfile from "./area-director-profile.astro";
 import AreaProjectSlider from "./area-project-slider.astro";
 import ProjectModal from "../components-projects/project-modal.astro";
-
-interface Project {
-    title: string;
-    description: string;
-    image?: string;
-    status?: string;
-    faculty?: string;
-}
 
 interface Director {
     name: string;
@@ -26,7 +19,7 @@ interface Props {
     whatWeLookFor?: string[];
     weValue?: string[];
     whatYouWin?: string[];
-    projects?: Project[];
+    projects?: PublicProjectItem[];
     directors?: Director[];
 }
 
@@ -40,7 +33,7 @@ const {
     directors = []
 } = Astro.props;
 
-const projects = rawProjects.filter(p => p.status !== "Inactivo");
+const projects = rawProjects.filter((p) => p.status !== "Inactive");
 ---
 
 <main class="w-full min-h-screen relative pt-32 pb-24 bg-[#050505] overflow-hidden">

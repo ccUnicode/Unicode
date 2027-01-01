@@ -1,7 +1,16 @@
 ---
+export const prerender = false;
+
 import Layout from "../../layouts/Layout.astro";
 import Navbar from "../../components/navbar.astro";
 import HeroAreaIndividual from "../../components/components-areas/hero-area-individual.astro";
+import { listPublicCmsProjects } from "../../lib/cms/projects-service";
+import { CMS_CACHE_HEADERS } from "../../types/cms";
+
+Astro.response.headers.set(
+    "Cache-Control",
+    CMS_CACHE_HEADERS.PUBLIC_DYNAMIC["Cache-Control"],
+);
 
 const whatWeLookForData = [
     "Estudiantes responsables y comprometidos (lo más importante).",
@@ -23,9 +32,7 @@ const whatYouWinData = [
     "En caso hayas ingresado al área sin conocimientos previos, te irás con muchos saberes con respecto a diseño, branding y marketing.",
 ];
 
-import { projects } from "../../data/projects";
-
-const projectsData = projects.filter((p) => p.area === "dcc");
+const projectsData = await listPublicCmsProjects({ area: "DCC" });
 
 const directorsData = [
     {

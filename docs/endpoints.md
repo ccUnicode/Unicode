@@ -462,13 +462,13 @@ Valida y sube imágenes binarias a Supabase Storage verificando *magic bytes*, l
 
 ---
 
-### 6.5. `GET /api/cms/review-queue` *(Implementado — CMS-17)*
+### 6.5. `GET /api/cms/review-queue` *(Implementado — CMS-17 / ampliado CMS-21)*
 
 Lista los registros enviados opcionalmente a `'pending_review'` para la bandeja de revisión editorial, filtrando automáticamente por el `area_scope` del actor autenticado cuando su rol es `director` o `delegate`, e incluye sus capacidades editoriales calculadas.
 
 *   **Cabeceras Requeridas**: `Authorization: Bearer <jwt>` (o cookie de sesión CMS)
 *   **Parámetros de Consulta (Query Params)**:
-    *   `entity_type` (`cms_events | cms_projects | cms_alliances | cms_board_members`) — Opcional (en Entrega 1 opera sobre `cms_events`).
+    *   `entity_type` (`cms_events | cms_projects | cms_alliances | cms_board_members`) — Opcional (soporta `cms_events` y `cms_projects`).
     *   `area_scope` (`ALL | ID | ACD | GTH | RRPP | DCC | LGE | FIN`) — Opcional (para `director`/`delegate`, si difiere de su área retorna `403`).
     *   `page` (`integer >= 1`, default `1`) y `pageSize` (`integer 1..100`, default `20`).
 *   **Respuesta `200 OK`**:
@@ -531,7 +531,7 @@ Lista los registros enviados opcionalmente a `'pending_review'` para la bandeja 
 
 ---
 
-### 6.6. `POST /api/cms/review-queue/:id/decision` *(Implementado — CMS-17)*
+### 6.6. `POST /api/cms/review-queue/:id/decision` *(Implementado — CMS-17 / ampliado CMS-21)*
 
 Permite a Directores de Área, DCC o Admin aprobar en un clic (`decision = "approve"`, pasando a `'published'`) o devolver a borrador (`decision = "reject"`, pasando a `'draft'`) un registro que se encuentre en `'pending_review'`. Aunque un `delegate` puede publicar directamente dentro de su `area_scope`, la resolución de envíos en bandeja de revisión permanece reservada a `director`, `dcc` y `admin`.
 
@@ -544,9 +544,9 @@ Permite a Directores de Área, DCC o Admin aprobar en un clic (`decision = "appr
       "review_comment": "Falta confirmar el enlace de Luma y ajustar el horario."
     }
     ```
-    *Nota:* `entity_type` es opcional (default `'cms_events'`). Cuando `decision = "reject"`, `review_comment` es obligatorio (mínimo `5` caracteres, máximo `1000`).
+    *Nota:* `entity_type` es opcional (default `'cms_events'`, soporta `'cms_events'` y `'cms_projects'`). Cuando `decision = "reject"`, `review_comment` es obligatorio (mínimo `5` caracteres, máximo `1000`).
 *   **Respuestas**:
-    *   `200 OK`: `{ "data": { ...registroActualizado }, "decision": "approve" | "reject", "action": "approve_publish" | "reject_to_draft", "entity_type": "cms_events" }`
+    *   `200 OK`: `{ "data": { ...registroActualizado }, "decision": "approve" | "reject", "action": "approve_publish" | "reject_to_draft", "entity_type": "cms_events" | "cms_projects" }`
     *   `400 Bad Request`: Decisión inválida, UUID inválido, comentario ausente/menor a 5 caracteres al rechazar o entidad no habilitada aún (`unsupported_entity`).
     *   `401 Unauthorized`
     *   `403 Forbidden`: El actor tiene rol `delegate` o intenta decidir sobre un registro de otra área.
@@ -599,6 +599,39 @@ Consulta paginada de trazabilidad editorial en `public.cms_audit_logs` (creador,
 
 ---
 
+### 6.8. Módulo Proyectos — `/api/cms/projects/*` *(Implementado — CMS-21)*
+
+CRUD administrativo del portafolio de proyectos (`public.cms_projects`) con ejecución atómica de auditoría mediante RPCs SQL (`20261127_cms_projects_rpcs.sql`), scoping automático por `area_scope`, integración con la bandeja de revisión (`pending_review`) y lectura pública SSR desde `public.cms_public_projects`.
+
+#### Matriz de Permisos de Proyectos
+
+| Rol (`cms_user_permissions.role`) | Alcance (`area_scope`) | `GET` | `POST` | `PATCH /:id` | `PATCH /:id/status` | `DELETE /:id` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `admin` | `ALL` | Todas las áreas | Sí (cualquier estado) | Sí | Todas las transiciones | **Sí (único rol)** |
+| `dcc` | `ALL` | Todas las áreas | Sí (cualquier estado) | Sí | Todas las transiciones | No (`403`) |
+| `director` | `<AREA>` | Solo su área | Solo su área | Solo su área | Directo a `published`, aprobar/devolver `pending_review`, archivar/restaurar | No (`403`) |
+| `delegate` | `<AREA>` | Solo su área | Solo su área | Solo su área (bloqueado en `pending_review`) | Directo a `published`, archivar/restaurar o envío opcional a `pending_review` | No (`403`) |
+
+#### `GET /api/cms/projects`
+*   **Query Params**: `status` (`draft | pending_review | published | archived`), `project_status` (`Active | Inactive`), `area_scope` (`ALL | ID | ACD | GTH | RRPP | DCC | LGE | FIN`), `category`, `is_featured` (`true | false`), `search`, `page` (default `1`), `pageSize` (1..100, default `20`).
+*   **Respuesta `200 OK`**: `{ "data": [CmsProjectRow...], "pagination": { "page", "pageSize", "total", "totalPages" } }`.
+
+#### `POST /api/cms/projects`
+*   **Payload JSON**: `title`, `description`, `long_description`, `area_scope`, `thumbnail_url` (obligatorios); `slug` (autogenerado desde `title` si se omite), `project_status` (`Active | Inactive`), `faculty_badge` (default `area_scope`), `category`, `is_featured`, `display_order`, `image_position` (`center | top | bottom | left | right`), `screenshots` (`string[]`), `team` (`{ name, linkedin?, image? }[]`), `tech_stack` (`string[]`), `external_url`, `repo_url`, `status` (default `draft`).
+*   **Respuestas**: `201 Created` | `400 Bad Request` | `401 Unauthorized` | `403 Forbidden` | `409 Conflict` (`duplicate_slug`).
+
+#### `GET /api/cms/projects/:id` · `PATCH /api/cms/projects/:id` · `DELETE /api/cms/projects/:id`
+*   `GET`: devuelve detalle completo (`200 OK` | `403` fuera de área | `404`).
+*   `PATCH`: actualización parcial de campos de contenido (prohíbe mutar `status` directamente; usar `/:id/status`). Registra `update` en `cms_audit_logs`.
+*   `DELETE`: eliminación definitiva restringida exclusivamente a `admin` (`area_scope = 'ALL'`), dejando traza en `cms_audit_logs` con `metadata.operation = "hard_delete"`.
+
+#### `PATCH /api/cms/projects/:id/status`
+*   **Payload JSON**: `{ "status": "draft" | "pending_review" | "published" | "archived", "review_comment"?: string }`.
+*   Exige `review_comment` (>= 5 caracteres) al devolver desde `pending_review` a `draft`.
+*   **Respuestas**: `200 OK` | `400 Bad Request` | `401 Unauthorized` | `403 Forbidden` | `404 Not Found` | `409 Conflict` (`status_conflict`).
+
+---
+
 ## 7. Estrategia de Caché SWR e Invalidación
 
 Para resolver la disyuntiva entre **LCP < 2.5s** e **inmediatez de publicación**, el sistema implementa la arquitectura Stale-While-Revalidate en capa de CDN (Vercel Edge / Cloudflare):
@@ -630,8 +663,8 @@ sequenceDiagram
 ```
 
 ### Invalidación y Retraso Esperado tras Mutaciones
-1. Las vistas públicas `/events` y `/call` emiten las etiquetas `Cache-Tag` (`cms:events` y `cms:call-config`, respectivamente) mediante `applyPublicDynamicCache()`.
-2. En esta etapa **no se invoca una API externa de purga en Vercel/Cloudflare** tras cada mutación (`PATCH /api/cms/events/:id/status` o `PUT /api/cms/call-config`); la actualización se propaga por expiración del TTL de CDN:
+1. Las vistas públicas `/events`, `/projects`, `/areas/*` y `/call` aplican `Cache-Control: public, s-maxage=60, stale-while-revalidate=600` y etiquetas de caché (`cms:events`, `cms:projects`, `cms:call-config`).
+2. En esta etapa **no se invoca una API externa de purga en Vercel/Cloudflare** tras cada mutación (`PATCH /api/cms/events/:id/status`, `PATCH /api/cms/projects/:id/status` o `PUT /api/cms/call-config`); la actualización se propaga por expiración del TTL de CDN:
    * **Retraso esperado:** Hasta **60 segundos** (`s-maxage=60`) más **1 petición *stale*** dentro de la ventana `stale-while-revalidate=600` mientras el servidor revalida en segundo plano.
 3. Cuando se incorpore la purga activa bajo demanda por `Cache-Tag` (vía webhook o API de Vercel), cualquier fallo en la llamada de purga será **no bloqueante** (se registrará un warning en servidor y la vista se actualizará automáticamente al expirar el `s-maxage=60`).
 
@@ -645,7 +678,7 @@ Para garantizar que la web pública de UNICODE nunca exponga pantallas de error 
 Si el servicio de base de datos de Supabase experimenta latencia extrema, límite de conexiones o indisponibilidad temporal:
 1. La consulta SSR envuelta con `withFallback()` captura la excepción sin propagar el fallo al servidor HTTP.
 2. Se registra una advertencia en el log del servidor (`[CMS Fallback] Operación falló. Usando datos de respaldo.`).
-3. Se inyecta la colección estática de respaldo (`getEventsFallback()` o `getCallConfigFallback()`), permitiendo que el visitante visualice la cartelera base de eventos o el estado seguro de convocatoria (`enabled: false`, fechas por confirmar) con status HTTP 200.
+3. Se inyecta la colección estática de respaldo (`getEventsFallback()`, `src/data/projects.ts` o `getCallConfigFallback()`), permitiendo que el visitante visualice la cartelera base de eventos, portafolio o el estado seguro de convocatoria (`enabled: false`, fechas por confirmar) con status HTTP 200.
 
 ### 8.2. Catálogo de Códigos de Error Estandarizados
 
