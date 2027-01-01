@@ -1,27 +1,35 @@
-import type { CmsEvent, CmsEventCategory, CmsCallPublicSettings } from '../../types/cms';
+import {
+  CMS_EVENT_CATEGORIES,
+  type CmsCallPublicSettings,
+  type CmsEvent,
+  type CmsEventCategory,
+} from '../../types/cms';
 import { upcomingEvents, completedEvents } from '../../data/events';
 
-const VALID_EVENT_CATEGORIES = new Set<CmsEventCategory>([
-  'Hackathon',
-  'Workshop',
-  'Charla',
-  'Competencia',
-  'Panel',
-  'Integración',
-  'Social',
-  'Clase',
-  'Summit',
-]);
+const DEFAULT_FALLBACK_CATEGORY: CmsEventCategory = 'Charla';
+const DEFAULT_FALLBACK_THUMBNAIL = '/mascota/mascota-unicode-fondo-individual.webp';
 
-function normalizeFallbackCategory(raw?: string): CmsEventCategory {
-  if (raw && VALID_EVENT_CATEGORIES.has(raw as CmsEventCategory)) {
-    return raw as CmsEventCategory;
-  }
-  return 'Charla';
+function toSlug(value: string, fallback: string): string {
+  const normalized = value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return normalized || fallback;
+}
+
+function normalizeEventCategory(category?: string | null): CmsEventCategory {
+  if (!category) return DEFAULT_FALLBACK_CATEGORY;
+  const trimmed = category.trim();
+  return (CMS_EVENT_CATEGORIES as readonly string[]).includes(trimmed)
+    ? (trimmed as CmsEventCategory)
+    : DEFAULT_FALLBACK_CATEGORY;
 }
 
 /**
- * Genera eventos de respaldo a partir de los datos estáticos de `src/data/events.ts`.
+ * Genera eventos de respaldo a partir de los datos estáticos de `src/data/events.ts`,
+ * alineados con el contrato único snake_case de `public.cms_events`.
  * Se utiliza ante indisponibilidad temporal de la base de datos para no interrumpir el servicio público.
  */
 export function getEventsFallback(): CmsEvent[] {
@@ -29,52 +37,58 @@ export function getEventsFallback(): CmsEvent[] {
 
   const upcoming: CmsEvent[] = upcomingEvents.map((e, index) => ({
     id: e.id || `fallback-upcoming-${index}`,
-    slug: (e.speaker || `upcoming-${index}`).toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    slug: toSlug(e.speaker, `upcoming-event-${index + 1}`),
     title: e.speaker,
-    summary: e.topic,
+    summary: e.topic || null,
     description: e.description,
     event_date: nowIso,
     end_date: null,
-    display_date: e.date,
-    time_range: e.time,
+    display_date: e.date || null,
+    time_range: e.time || null,
     location: e.location,
-    category: 'Charla',
+    category: DEFAULT_FALLBACK_CATEGORY,
     area_scope: 'DCC',
-    speaker: e.speaker,
-    speaker_image_url: e.speakerImage || '/mascota/mascota-unicode-fondo-individual.webp',
-    thumbnail_url: e.speakerImage || '/mascota/mascota-unicode-fondo-individual.webp',
-    background_image_url: e.backgroundImage,
-    external_url: e.registrationUrl,
+    speaker: e.speaker || null,
+    speaker_image_url: e.speakerImage || null,
+    thumbnail_url: e.speakerImage || DEFAULT_FALLBACK_THUMBNAIL,
+    background_image_url: e.backgroundImage || null,
+    external_url: e.registrationUrl || null,
     attendees_count: 0,
     highlights: [],
     is_featured: true,
     status: 'published',
+    created_by: null,
+    reviewed_by: null,
+    published_at: nowIso,
     created_at: nowIso,
     updated_at: nowIso,
   }));
 
   const completed: CmsEvent[] = completedEvents.map((e, index) => ({
     id: `fallback-completed-${index}`,
-    slug: e.title.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    slug: toSlug(e.title, `completed-event-${index + 1}`),
     title: e.title,
-    summary: null,
+    summary: e.description.slice(0, 160),
     description: e.description,
     event_date: nowIso,
     end_date: null,
-    display_date: e.date,
+    display_date: e.date || null,
     time_range: null,
     location: e.location,
-    category: normalizeFallbackCategory(e.category),
+    category: normalizeEventCategory(e.category),
     area_scope: 'DCC',
-    speaker: e.speaker,
+    speaker: e.speaker || null,
     speaker_image_url: null,
-    thumbnail_url: e.image,
+    thumbnail_url: e.image || DEFAULT_FALLBACK_THUMBNAIL,
     background_image_url: null,
-    external_url: e.link ?? null,
-    attendees_count: e.attendees,
-    highlights: e.highlights,
+    external_url: e.link ? e.link : null,
+    attendees_count: Number.isInteger(e.attendees) && e.attendees >= 0 ? e.attendees : 0,
+    highlights: Array.isArray(e.highlights) ? e.highlights : [],
     is_featured: false,
     status: 'published',
+    created_by: null,
+    reviewed_by: null,
+    published_at: nowIso,
     created_at: nowIso,
     updated_at: nowIso,
   }));
