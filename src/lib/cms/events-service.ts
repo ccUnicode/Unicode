@@ -16,9 +16,13 @@ import type {
   CmsPaginatedResult,
 } from '../../types/cms';
 import { getCmsServiceClient } from './client';
+import {
+  assertCmsActorActive,
+  assertCmsAreaAccess,
+  resolveEditorialTransition,
+} from './editorial-workflow';
 import { CmsError } from './errors';
 import {
-  resolveEditorialTransition,
   validateCreateEventInput,
   validateEventFilters,
   validateStatusTransitionInput,
@@ -269,21 +273,11 @@ export function createSupabaseCmsEventsRepository(
 }
 
 function assertActorActive(actor: CmsActor): void {
-  if (!actor.is_active) {
-    throw new CmsError('forbidden', 'Tu cuenta no tiene acceso activo al CMS.', 403);
-  }
+  assertCmsActorActive(actor);
 }
 
 function assertCanAccessArea(actor: CmsActor, targetArea: CmsAreaScope): void {
-  assertActorActive(actor);
-  if (actor.area_scope === 'ALL') return;
-  if (targetArea !== actor.area_scope) {
-    throw new CmsError(
-      'forbidden',
-      `Tu cuenta (${actor.area_scope}) no tiene permisos sobre eventos del área ${targetArea}.`,
-      403,
-    );
-  }
+  assertCmsAreaAccess(actor, targetArea, 'eventos');
 }
 
 export async function listCmsEvents(
@@ -412,7 +406,10 @@ export async function transitionCmsEventStatus(
     ...(comment !== undefined ? { review_comment: comment } : {}),
   });
 
-  const action = resolveEditorialTransition(actor, existing.status, status);
+  const action = resolveEditorialTransition(actor, existing.status, status, {
+    entityAreaScope: existing.area_scope,
+    reviewComment: review_comment,
+  });
 
   try {
     return await repository.transitionStatus(
@@ -434,7 +431,10 @@ export async function transitionCmsEventStatus(
         throw new CmsError('not_found', 'No se encontró el evento para cambiar de estado.', 404);
       }
       assertCanAccessArea(actor, latest.area_scope);
-      resolveEditorialTransition(actor, latest.status, status);
+      resolveEditorialTransition(actor, latest.status, status, {
+        entityAreaScope: latest.area_scope,
+        reviewComment: review_comment,
+      });
       throw new CmsError(
         'status_conflict',
         'El estado del evento cambió mientras realizabas la transición. Recarga e intenta nuevamente.',

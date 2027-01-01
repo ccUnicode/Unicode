@@ -235,7 +235,7 @@ erDiagram
 | Valor | Significado | Visibilidad Pública | Transiciones Permitidas |
 | :--- | :--- | :--- | :--- |
 | `'draft'` | Borrador inicial o devuelto tras revisión. | No | → `'pending_review'` (opcional) / → `'published'` (Delegado en su área, Director en su área, DCC, Admin) / → `'archived'` (Delegado en su área, Director en su área, DCC, Admin). |
-| `'pending_review'` | Enviado opcionalmente a revisión antes de publicar. | No | → `'published'` (Publicado) / → `'draft'` (Observado o devuelto) / → `'archived'`. |
+| `'pending_review'` | Enviado opcionalmente a revisión antes de publicar. | No | → `'published'` (Aprobado por Director, DCC o Admin) / → `'draft'` (Devuelto con motivo por Director, DCC o Admin) / → `'archived'` (Director, DCC o Admin). Bloqueado para cambios de estado por `delegate` en triggers y RPCs (`20261125_cms_pending_review_delegate_guard.sql`). |
 | `'published'` | Contenido oficial visible en `/`, `/events` y endpoints públicos. | Sí | → `'draft'` (Despublicar para edición) / → `'archived'` (Retirar del sitio). |
 | `'archived'` | Evento histórico oculto del sitio público conservado para auditoría. | No | → `'draft'` (Restaurar) / → `'published'` (Republicar por Delegado en su área, Director en su área, DCC o Admin). |
 
@@ -2035,10 +2035,12 @@ TO anon, authenticated, service_role;
 La migración consolidada ejecutable correspondiente a las Secciones 10 y 14 se encuentra versionada en el repositorio:
 
 - **Migración principal:** [20261122_cms_core.sql](../supabase/migrations/20261122_cms_core.sql)
+- **Migración de buckets Storage y RLS multimedia:** [20261126_cms_storage_buckets.sql](../supabase/migrations/20261126_cms_storage_buckets.sql)
 - **Datos semilla de desarrollo:** [seed_cms_dev.sql](../supabase/seed_cms_dev.sql) *(ubicado fuera de `supabase/migrations/` para no afectar producción)*
 
 #### Pasos para aplicar en Supabase:
 1. **Aplicar la migración base (`cms_*`):** Abrir **Supabase Dashboard → SQL Editor → New Query**, copiar el contenido íntegro de [20261122_cms_core.sql](../supabase/migrations/20261122_cms_core.sql) y presionar **Run**. El script es idempotente y no modifica `applicants` ni `recruitment_*`.
+2. **Aplicar los buckets y RLS de Storage:** Ejecutar [20261126_cms_storage_buckets.sql](../supabase/migrations/20261126_cms_storage_buckets.sql) para aprovisionar `events-media`, `projects-media`, `alliances-logos` e `institutional-media` junto con sus políticas RLS por `area_scope`.
 2. **Verificar tablas, triggers y vistas:** Confirmar en **Table Editor** la creación de las 8 tablas `cms_*` y en **Database → Views** las 6 vistas `cms_public_*` con `security_invoker = true`.
 3. **Poblar datos semilla (solo Desarrollo/Staging):** Ejecutar [seed_cms_dev.sql](../supabase/seed_cms_dev.sql) en el **SQL Editor** para cargar 2 eventos de prueba (`published` y `draft`), 1 proyecto de prueba (`area_scope = 'ID'`) y las 4 métricas iniciales del Home.
 4. **Asignar permisos en `cms_user_permissions`:** Crear los usuarios de prueba (`admin`, `dcc`, `director`, `delegate`) en **Authentication → Users**, consultar sus UUID en `auth.users` y ejecutar el bloque `INSERT INTO public.cms_user_permissions ... ON CONFLICT (user_id) DO NOTHING;` incluido al final de [seed_cms_dev.sql](../supabase/seed_cms_dev.sql).

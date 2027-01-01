@@ -5,7 +5,7 @@
  *
  * Medidas de seguridad:
  * - Validación UUID del parámetro `:id`
- * - Control estricto de `area_scope` y bloqueo de edición para delegados en publicados/archivados
+ * - Control estricto de `area_scope`
  * - Auditoría automática en `public.cms_audit_logs`
  */
 
@@ -18,38 +18,63 @@ import {
   deleteCmsEvent,
   getCmsEventById,
   updateCmsEvent,
+  type CmsEventsRepository,
 } from '../../../../lib/cms/events-service';
 
-export const GET: APIRoute = async ({ request, params, locals }) => {
+export async function handleGetCmsEventById(
+  request: Request,
+  id: string | undefined,
+  locals: Record<string, unknown>,
+  repository?: CmsEventsRepository,
+): Promise<Response> {
   try {
-    const actor = await resolveCmsActor(request, locals as unknown as Record<string, unknown>);
-    if (!params.id) throw new CmsError('invalid_id', 'Falta el identificador del evento.', 400);
-    const event = await getCmsEventById(actor, params.id);
+    const actor = await resolveCmsActor(request, locals);
+    if (!id) throw new CmsError('invalid_id', 'Falta el identificador del evento.', 400);
+    const event = await getCmsEventById(actor, id, repository);
     return cmsJson({ data: event }, 200);
   } catch (error) {
     return handleCmsApiError(error);
   }
-};
+}
 
-export const PATCH: APIRoute = async ({ request, params, locals }) => {
+export async function handlePatchCmsEvent(
+  request: Request,
+  id: string | undefined,
+  locals: Record<string, unknown>,
+  repository?: CmsEventsRepository,
+): Promise<Response> {
   try {
-    const actor = await resolveCmsActor(request, locals as unknown as Record<string, unknown>);
-    if (!params.id) throw new CmsError('invalid_id', 'Falta el identificador del evento.', 400);
+    const actor = await resolveCmsActor(request, locals);
+    if (!id) throw new CmsError('invalid_id', 'Falta el identificador del evento.', 400);
     const payload = await readCmsJsonBody(request);
-    const updated = await updateCmsEvent(actor, params.id, payload);
+    const updated = await updateCmsEvent(actor, id, payload, repository);
     return cmsJson({ data: updated }, 200);
   } catch (error) {
     return handleCmsApiError(error);
   }
-};
+}
 
-export const DELETE: APIRoute = async ({ request, params, locals }) => {
+export async function handleDeleteCmsEvent(
+  request: Request,
+  id: string | undefined,
+  locals: Record<string, unknown>,
+  repository?: CmsEventsRepository,
+): Promise<Response> {
   try {
-    const actor = await resolveCmsActor(request, locals as unknown as Record<string, unknown>);
-    if (!params.id) throw new CmsError('invalid_id', 'Falta el identificador del evento.', 400);
-    const result = await deleteCmsEvent(actor, params.id);
+    const actor = await resolveCmsActor(request, locals);
+    if (!id) throw new CmsError('invalid_id', 'Falta el identificador del evento.', 400);
+    const result = await deleteCmsEvent(actor, id, repository);
     return cmsJson(result, 200);
   } catch (error) {
     return handleCmsApiError(error);
   }
-};
+}
+
+export const GET: APIRoute = async ({ request, params, locals }) =>
+  handleGetCmsEventById(request, params.id, locals as unknown as Record<string, unknown>);
+
+export const PATCH: APIRoute = async ({ request, params, locals }) =>
+  handlePatchCmsEvent(request, params.id, locals as unknown as Record<string, unknown>);
+
+export const DELETE: APIRoute = async ({ request, params, locals }) =>
+  handleDeleteCmsEvent(request, params.id, locals as unknown as Record<string, unknown>);

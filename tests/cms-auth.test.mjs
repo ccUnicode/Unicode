@@ -96,6 +96,7 @@ test('resolveSafeCmsRedirect defaults to /admin/dashboard and blocks external, /
   assert.equal(authModule.resolveSafeCmsRedirect('//evil.example/admin/dashboard'), '/admin/dashboard');
   assert.equal(authModule.resolveSafeCmsRedirect('/admin/events?status=draft'), '/admin/events?status=draft');
   assert.equal(authModule.resolveSafeCmsRedirect('/admin/call'), '/admin/call');
+  assert.equal(authModule.resolveSafeCmsRedirect('/admin/reviews'), '/admin/reviews');
   assert.equal(authModule.resolveSafeCmsRedirect('/admin/dashboard'), '/admin/dashboard');
 });
 
@@ -145,6 +146,7 @@ test('login opens /admin/dashboard while keeping Postulaciones (/admin and /admi
   assert.equal(middlewareModule.isProtectedCmsViewPath('/admin'), false);
   assert.equal(middlewareModule.isProtectedCmsViewPath('/admin/recruitment'), false);
   assert.equal(middlewareModule.isProtectedCmsViewPath('/admin/cms'), false);
+  assert.equal(middlewareModule.isProtectedCmsViewPath('/admin/reviews'), true);
   assert.equal(middlewareModule.isProtectedCmsViewPath('/admin/dashboard'), true);
 
   // 3. Iniciar sesión vía POST /api/cms/auth/login setea cookies y retorna redirectTo = /admin/dashboard

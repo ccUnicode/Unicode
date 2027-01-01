@@ -88,16 +88,17 @@ A continuación se detalla la organización modular de las carpetas principales 
 src/
 ├── assets/                             # Recursos estáticos (Imágenes y logotipos)
 ├── components/                         # Componentes globales y modulares (Astro)
+│   ├── cms/                            # Componentes base del CMS (CmsSidebar, CmsHeader, CmsStatusBadge, CmsButton, CmsCard, CmsEventForm, etc.)
 │   ├── components-areas/               # Módulos del flujo de áreas de conocimiento
 │   ├── components-call/                # Componentes para el flujo de convocatorias
 │   ├── components-events/              # Componentes para el calendario y agenda
 │   ├── components-home/                # Elementos exclusivos de la Landing principal
 │   └── components-projects/            # Componentes del catálogo de proyectos
 ├── data/                               # Datos estáticos y mocks estructurados
-├── layouts/                            # Estructuras base de página compartidas
-├── lib/                                # Librerías, utilidades y clientes de persistencia
+├── layouts/                            # Estructuras base de página compartidas (Layout.astro, CmsLayout.astro)
+├── lib/                                # Librerías, utilidades, autenticación, navegación CMS (`cms/navigation.ts`) y clientes
 ├── styles/                             # Directivas globales de diseño (Tailwind CSS)
-├── types/                              # Tipos estáticos y definiciones TypeScript
+├── types/                              # Tipos estáticos y definiciones TypeScript (`cms.ts`, `index.ts`)
 └── pages/                              # Enrutamiento basado en archivos físicos y endpoints locales
 ```
 
@@ -115,6 +116,12 @@ La aplicación utiliza enrutamiento basado en archivos físicos dentro del direc
 *   `/events` -> Agenda e historial de actividades del centro (`events.astro`).
 *   `/projects` -> Repositorio visual y vitrina de proyectos (`projects.astro`).
 *   `/admin` -> Panel de administración y dashboard de postulantes (`admin.astro`).
+*   `/admin/login` -> Inicio de sesión institucional con Supabase Auth (`admin/login.astro`).
+*   `/admin/dashboard` -> Panel principal protegido del CMS sobre `CmsLayout.astro` (`admin/dashboard.astro`, coordinado aparte de `/admin` y `/admin/recruitment`).
+*   `/admin/reviews` -> Bandeja de revisión editorial y auditoría reciente sobre `CmsLayout.astro` (`admin/reviews.astro`).
+*   `/admin/events` -> Listado administrativo de eventos con filtros y acciones editoriales (`admin/events/index.astro`).
+*   `/admin/events/new` -> Creación de eventos del CMS (`admin/events/new.astro`).
+*   `/admin/events/[id]` -> Edición y transición editorial de un evento existente (`admin/events/[id].astro`).
 
 ### 3.3. Contratos de la API (Endpoints en `src/pages/api/`)
 Para consultar los detalles formales de los contratos JSON de petición, parámetros de consulta, códigos de respuesta HTTP y ejemplos para cada uno de los endpoints de la plataforma (`/api/apply`, `/api/admin-login`, `/api/admin-logout`, `/api/admin-applicants`), consulte la documentación unificada en:
@@ -828,5 +835,3 @@ Cumple el requerimiento específico de **CMS-7**: una tabla operativa ágil sobr
 > [!NOTE]
 > **Nota de Alineación de Contratos (`CMS-4` vs `CMS-5`):**
 > La tabla de permisos muestra etiquetas legibles en interfaz (`Admin`, `DCC`, `Director`, `Delegado`) desacopladas del valor interno almacenado en PostgreSQL, asegurando compatibilidad tanto con el esquema de `CMS-5` (`'admin' | 'dcc' | 'director' | 'delegate'`) como con los helpers RLS de `CMS-4`.
-
-

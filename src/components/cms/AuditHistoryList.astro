@@ -1,0 +1,108 @@
+---
+import type { CmsAuditAction, CmsAuditLogRow } from '../../types/cms';
+import EditorialStatusBadge from './EditorialStatusBadge.astro';
+
+interface Props {
+  logs: CmsAuditLogRow[];
+  emptyMessage?: string;
+}
+
+const {
+  logs,
+  emptyMessage = 'Aún no hay movimientos editoriales registrados para tu ámbito.',
+} = Astro.props as Props;
+
+const ACTION_LABELS: Record<CmsAuditAction, string> = {
+  create: 'Creación',
+  update: 'Edición',
+  submit_review: 'Enviado a revisión',
+  approve_publish: 'Aprobado y publicado',
+  reject_to_draft: 'Devuelto a borrador',
+  archive: 'Archivado / Eliminado',
+  restore: 'Restaurado a borrador',
+};
+
+const limaDateFormatter = new Intl.DateTimeFormat('es-PE', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'America/Lima',
+});
+
+function formatTimestamp(isoString: string): string {
+  const parsed = Date.parse(isoString);
+  if (Number.isNaN(parsed)) return isoString;
+  return `${limaDateFormatter.format(new Date(parsed))} (Lima)`;
+}
+
+function getMetadataString(metadata: Record<string, unknown>, key: string): string | null {
+  const raw = metadata[key];
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+---
+
+{logs.length === 0 ? (
+  <div class="bg-zinc-900/70 border border-zinc-800 rounded-2xl p-6 text-center text-sm text-zinc-400">
+    {emptyMessage}
+  </div>
+) : (
+  <ol class="space-y-4">
+    {logs.map((entry) => {
+      const reviewComment = getMetadataString(entry.metadata, 'review_comment');
+      const entityTitle = getMetadataString(entry.metadata, 'title');
+      const actionLabel = ACTION_LABELS[entry.action] ?? entry.action;
+
+      return (
+        <li class="bg-zinc-900/80 border border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm font-semibold text-white">{actionLabel}</span>
+                {entry.area_scope && (
+                  <span class="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">
+                    {entry.area_scope}
+                  </span>
+                )}
+              </div>
+              {entityTitle && (
+                <p class="text-xs text-zinc-300 font-medium">{entityTitle}</p>
+              )}
+            </div>
+            <time class="text-xs text-zinc-400" datetime={entry.created_at}>
+              {formatTimestamp(entry.created_at)}
+            </time>
+          </div>
+
+          {(entry.from_status || entry.to_status) && (
+            <div class="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+              {entry.from_status ? (
+                <EditorialStatusBadge status={entry.from_status} size="sm" />
+              ) : (
+                <span class="text-zinc-500 italic">Nuevo registro</span>
+              )}
+              <span aria-hidden="true" class="text-zinc-500">→</span>
+              {entry.to_status ? (
+                <EditorialStatusBadge status={entry.to_status} size="sm" />
+              ) : (
+                <span class="text-red-300 font-medium">Eliminado</span>
+              )}
+            </div>
+          )}
+
+          {reviewComment && (
+            <div class="bg-black/40 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-zinc-300">
+              <span class="text-zinc-400 font-semibold">Comentario de revisión: </span>
+              <span>{reviewComment}</span>
+            </div>
+          )}
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 pt-1 border-t border-zinc-800/70">
+            <span>
+              Actor: <span class="text-zinc-200">{entry.actor_email}</span>
+            </span>
+            <span class="font-mono text-[11px] text-zinc-500">{entry.entity_type}</span>
+          </div>
+        </li>
+      );
+    })}
+  </ol>
+)}

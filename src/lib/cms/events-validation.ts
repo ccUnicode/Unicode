@@ -3,14 +3,10 @@
  * para la tabla `public.cms_events`.
  */
 import {
-  CMS_ALLOWED_STATUS_TRANSITIONS,
-  CMS_ALLOWED_TRANSITIONS_BY_ROLE,
   CMS_AREA_SCOPES,
   CMS_CONTENT_STATUSES,
   CMS_EVENT_CATEGORIES,
-  type CmsActor,
   type CmsAreaScope,
-  type CmsAuditAction,
   type CmsContentStatus,
   type CmsEventCategory,
   type CmsEventCreateInput,
@@ -19,6 +15,12 @@ import {
   type CmsEventStatusTransitionInput,
   type CmsEventUpdateInput,
 } from '../../types/cms';
+import {
+  ALLOWED_STATUS_TRANSITIONS,
+  resolveEditorialTransition,
+  validateRejectionComment,
+  validateReviewComment,
+} from './editorial-workflow';
 import { CmsError } from './errors';
 
 const UUID_REGEX =
@@ -714,54 +716,16 @@ export function validateEventFilters(
 export function validateStatusTransitionInput(input: unknown): CmsEventStatusTransitionInput {
   const source = assertPlainObject(input);
   const status = validateContentStatus(source.status);
-  const review_comment = readOptionalString(
-    source.review_comment,
-    'comentario de revisión (review_comment)',
-    1000,
-    'review_comment',
-  );
+  const review_comment = validateReviewComment(source.review_comment);
   return {
     status,
     ...(review_comment ? { review_comment } : {}),
   };
 }
 
-export function resolveEditorialTransition(
-  actor: CmsActor,
-  fromStatus: CmsContentStatus,
-  toStatus: CmsContentStatus,
-): CmsAuditAction {
-  if (!actor.is_active) {
-    throw new CmsError('forbidden', 'Tu cuenta no tiene acceso activo al CMS.', 403);
-  }
-
-  if (fromStatus === toStatus) {
-    throw new CmsError(
-      'invalid_transition',
-      `El evento ya se encuentra en estado '${toStatus}'.`,
-      400,
-    );
-  }
-
-  if (!CMS_ALLOWED_STATUS_TRANSITIONS[fromStatus].includes(toStatus)) {
-    throw new CmsError(
-      'invalid_transition',
-      `Transición editorial no permitida de '${fromStatus}' a '${toStatus}'.`,
-      400,
-    );
-  }
-
-  if (!CMS_ALLOWED_TRANSITIONS_BY_ROLE[actor.role][fromStatus].includes(toStatus)) {
-    throw new CmsError(
-      'forbidden',
-      'Tu rol no tiene permisos para resolver esta transición editorial.',
-      403,
-    );
-  }
-
-  if (toStatus === 'pending_review') return 'submit_review';
-  if (toStatus === 'published') return 'approve_publish';
-  if (toStatus === 'archived') return 'archive';
-  if (fromStatus === 'archived' && toStatus === 'draft') return 'restore';
-  return 'reject_to_draft';
-}
+export {
+  ALLOWED_STATUS_TRANSITIONS,
+  resolveEditorialTransition,
+  validateRejectionComment,
+  validateReviewComment,
+};
