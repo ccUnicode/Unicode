@@ -227,8 +227,9 @@ GRANT EXECUTE ON FUNCTION public.can_publish_content(unicode_area_type) TO authe
 ```
 
 #### Aplicación de las Helpers en Tablas del CMS (Ejemplo conceptual RLS):
-* **`INSERT / UPDATE` en estado `draft` o `pending_review`**: Permitido si `has_area_access(area)`.
-* **`UPDATE` pasando a `status = 'published'` o `DELETE`**: Permitido únicamente si `can_publish_content(area)`.
+* **`INSERT / UPDATE` en estado `draft` o `pending_review`**: Permitido si `has_area_access(area_scope)`.
+* **`UPDATE` pasando a `status = 'published'` o `'archived'`**: Permitido únicamente si `can_publish_content(area_scope)`.
+* **`DELETE` físico**: Restringido exclusivamente al rol `admin` global (`role = 'admin' AND area_scope = 'ALL'`).
 
 ---
 
@@ -268,40 +269,41 @@ Esta sección define la especificación técnica declarativa de las políticas d
 
 ### 8.1 Ciclo de Vida del Contenido y Estados
 
-El contenido gestionado por el CMS atraviesa una máquina de estados controlada mediante el tipo enumerado `cms_content_status_type`:
+El contenido gestionado por el CMS atraviesa una máquina de estados controlada mediante el tipo enumerado `public.cms_content_status`:
 
 ```sql
-CREATE TYPE cms_content_status_type AS ENUM ('draft', 'pending_review', 'published', 'archived');
+CREATE TYPE public.cms_content_status AS ENUM ('draft', 'pending_review', 'published', 'archived');
 ```
 
 *   **`draft` (Borrador)**: Contenido en creación o edición preliminar. Solo visible por miembros autorizados del área.
-*   **`pending_review` (En Revisión)**: Contenido remitido por un Delegado de Área a la espera de validación y aprobación por su Director.
+*   **`pending_review` (En Revisión)**: Contenido remitido por un Delegado de Área (`delegate`) a la espera de validación y aprobación por su Director.
 *   **`published` (Publicado)**: Contenido aprobado, activo e indexable públicamente en la landing page y módulos del portal.
-*   **`archived` (Archivado)**: Contenido histórico retirado de la vista pública sin ser eliminado físicamente.
+*   **`archived` (Archivado)**: Contenido histórico retirado de la vista pública sin ser eliminado físicamente (acción estándar del flujo editorial para Directores y DCC).
 
 ---
 
 ### 8.2 Matriz de Transiciones y Privilegios por Perfil
 
-| Estado Inicial | Acción Intentada | Estado Destino | Delegado de Área (`can_publish = false`) | Director de Área / DCC (`can_publish = true`) |
-| :--- | :--- | :--- | :---: | :---: |
-| *(Nuevo)* | Creación directa | `draft` | ✅ Permitido | ✅ Permitido |
-| *(Nuevo)* | Creación y envío a revisión | `pending_review` | ✅ Permitido | ✅ Permitido |
-| *(Nuevo)* | Publicación directa | `published` | ❌ **Denegado** (Flujo 2 pasos) | ✅ **Permitido** (Flujo 1 paso) |
-| `draft` | Edición de borrador | `draft` | ✅ Permitido | ✅ Permitido |
-| `draft` | Solicitar aprobación | `pending_review` | ✅ Permitido | ✅ Permitido |
-| `draft` | Publicar directo | `published` | ❌ **Denegado** | ✅ **Permitido** |
-| `pending_review` | Correcciones | `draft` / `pending_review` | ✅ Permitido | ✅ Permitido |
-| `pending_review` | Aprobación final | `published` | ❌ **Denegado** | ✅ **Permitido** |
-| `published` | Modificación de datos | `published` | ❌ **Denegado (Regla de Protección)** | ✅ **Permitido** |
-| `published` | Solicitar cambio/revisión | `pending_review` | ✅ **Permitido (Retorno a Revisión)** | ✅ **Permitido** |
-| Cualquiera | Eliminación física | *(Borrado)* | ❌ **Denegado** | ✅ **Permitido** |
+| Estado Inicial | Acción Intentada | Estado Destino | Delegado (`delegate`, `can_publish = false`) | Director / DCC (`can_publish = true`) | Admin Global (`admin`, `ALL`) |
+| :--- | :--- | :--- | :---: | :---: | :---: |
+| *(Nuevo)* | Creación directa | `draft` | ✅ Permitido | ✅ Permitido | ✅ Permitido |
+| *(Nuevo)* | Creación y envío a revisión | `pending_review` | ✅ Permitido | ✅ Permitido | ✅ Permitido |
+| *(Nuevo)* | Publicación directa | `published` | ❌ **Denegado** (Flujo 2 pasos) | ✅ **Permitido** (Flujo 1 paso) | ✅ **Permitido** |
+| `draft` | Edición de borrador | `draft` | ✅ Permitido | ✅ Permitido | ✅ Permitido |
+| `draft` | Solicitar aprobación | `pending_review` | ✅ Permitido | ✅ Permitido | ✅ Permitido |
+| `draft` | Publicar directo | `published` | ❌ **Denegado** | ✅ **Permitido** | ✅ **Permitido** |
+| `pending_review` | Correcciones | `draft` / `pending_review` | ✅ Permitido | ✅ Permitido | ✅ Permitido |
+| `pending_review` | Aprobación final | `published` | ❌ **Denegado** | ✅ **Permitido** | ✅ **Permitido** |
+| `published` | Modificación de datos | `published` | ❌ **Denegado** (Solo `draft` / `pending_review`) | ✅ **Permitido** | ✅ **Permitido** |
+| `published` | Despublicar / retirar a revisión | `draft` / `pending_review` | ❌ **Denegado** (No puede alterar `published`) | ✅ **Permitido** | ✅ **Permitido** |
+| `published` | Archivar (retiro editorial) | `archived` | ❌ **Denegado** | ✅ **Permitido** | ✅ **Permitido** |
+| Cualquiera | Eliminación física (`DELETE`) | *(Borrado)* | ❌ **Denegado** | ❌ **Denegado** (Usar `archived`) | ✅ **Permitido** |
 
 ---
 
 ### 8.3 Scripts DDL de Políticas RLS por Operación
 
-A continuación se presentan las políticas RLS parametrizadas aplicadas sobre una tabla de contenidos canónica (ej. `public.cms_events` o `public.cms_projects` con columnas `id`, `area unicode_area_type`, `status cms_content_status_type`, `created_by uuid`, etc.):
+A continuación se presentan las políticas RLS parametrizadas aplicadas sobre el esquema aprobado de `CMS-1` (`public.cms_events` y `public.cms_projects`, con columnas `id`, `area_scope`, `status public.cms_content_status`, `created_by uuid`, etc.):
 
 ```sql
 -- Habilitación mandataria de Row Level Security en la tabla de contenidos
@@ -313,9 +315,9 @@ ALTER TABLE public.cms_events ENABLE ROW LEVEL SECURITY;
 -- Regla:
 -- - Usuarios anónimos (landing pública): Solo leen contenido publicado ('published').
 -- - Usuarios autenticados con rol de CMS:
---     * Admin General y Editor Global DCC ven todo ('ALL').
---     * Directores y Delegados ven borradores ('draft') y revisiones ('pending_review')
---       de su propia área, además de todo lo publicado ('published') institucionalmente.
+--     * Admin General y DCC ven todo ('ALL').
+--     * Directores y Delegados ven borradores ('draft'), revisiones ('pending_review')
+--       y archivados ('archived') de su propia área_scope, además de todo lo publicado.
 -- ============================================================================
 CREATE POLICY "cms_content_select_policy"
 ON public.cms_events
@@ -325,7 +327,7 @@ USING (
     status = 'published'
     OR (
         auth.uid() IS NOT NULL 
-        AND public.has_area_access(area)
+        AND public.has_area_access(area_scope)
     )
 );
 
@@ -333,10 +335,10 @@ USING (
 -- 2. POLÍTICA DE CREACIÓN (INSERT)
 -- ============================================================================
 -- Regla:
--- - Requiere pertenencia/acceso al área correspondiente: has_area_access(area).
--- - Directores de Área, DCC y Admins (can_publish = true):
+-- - Requiere pertenencia/acceso al área correspondiente: has_area_access(area_scope).
+-- - Directores de Área, DCC y Admins (can_publish_content(area_scope)):
 --     Pueden insertar directamente en cualquier estado ('draft', 'pending_review', 'published').
--- - Delegados de Área (can_publish = false):
+-- - Delegados de Área (delegate, can_publish = false):
 --     Solo pueden insertar registros en 'draft' o 'pending_review'. Se rechaza 'published'.
 -- ============================================================================
 CREATE POLICY "cms_content_insert_policy"
@@ -344,10 +346,10 @@ ON public.cms_events
 FOR INSERT
 TO authenticated
 WITH CHECK (
-    public.has_area_access(area)
+    public.has_area_access(area_scope)
     AND (
-        public.can_publish_content(area)
-        OR (status IN ('draft', 'pending_review'))
+        public.can_publish_content(area_scope)
+        OR status IN ('draft', 'pending_review')
     )
 );
 
@@ -355,39 +357,32 @@ WITH CHECK (
 -- 3. POLÍTICA DE ACTUALIZACIÓN (UPDATE)
 -- ============================================================================
 -- Regla:
--- - Requiere acceso al área correspondiente: has_area_access(area).
--- - Directores de Área, DCC y Admins (can_publish = true):
---     Pueden editar registros en cualquier estado y transicionar libremente hacia 'published'.
--- - Delegados de Área (can_publish = false):
---     * USING: Solo acceden a modificar registros si:
---         a) El registro actual está en 'draft' o 'pending_review'.
---         b) O el registro está en 'published', pero ÚNICAMENTE si la actualización
---            lo regresa a revisión ('pending_review').
---     * WITH CHECK: El estado final del registro NUNCA puede ser 'published';
---       debe quedar exclusivamente en 'draft' o 'pending_review'.
+-- - Requiere acceso al área correspondiente: has_area_access(area_scope).
+-- - Directores de Área, DCC y Admins (can_publish_content(area_scope)):
+--     Pueden editar registros en cualquier estado, publicar ('published'),
+--     despublicar (regresar a 'draft'/'pending_review') o archivar ('archived').
+-- - Delegados de Área (delegate, can_publish = false):
+--     * USING: Solo pueden seleccionar para edición registros que se encuentren
+--       en 'draft' o 'pending_review'. No tienen acceso a modificar ni despublicar
+--       contenido que ya está en 'published' o 'archived'.
+--     * WITH CHECK: El estado resultante debe permanecer en 'draft' o 'pending_review'.
 -- ============================================================================
 CREATE POLICY "cms_content_update_policy"
 ON public.cms_events
 FOR UPDATE
 TO authenticated
 USING (
-    public.has_area_access(area)
+    public.has_area_access(area_scope)
     AND (
-        public.can_publish_content(area)
-        -- Si es Delegado, puede seleccionar para edición registros en borrador/revisión,
-        -- o registros publicados siempre y cuando la transacción los regrese a revisión.
-        OR status IN ('draft', 'pending_review', 'published')
+        public.can_publish_content(area_scope)
+        OR status IN ('draft', 'pending_review')
     )
 )
 WITH CHECK (
-    public.has_area_access(area)
+    public.has_area_access(area_scope)
     AND (
-        -- Usuarios con permiso de publicación pueden guardar en cualquier estado
-        public.can_publish_content(area)
-        -- Delegados tienen estrictamente prohibido guardar como 'published'.
-        -- Si modifican un registro previamente 'published', están obligados a marcarlo
-        -- como 'pending_review' (o 'draft'), retirándolo de la vista pública hasta aprobación.
-        OR (status IN ('draft', 'pending_review'))
+        public.can_publish_content(area_scope)
+        OR status IN ('draft', 'pending_review')
     )
 );
 
@@ -395,36 +390,39 @@ WITH CHECK (
 -- 4. POLÍTICA DE ELIMINACIÓN (DELETE)
 -- ============================================================================
 -- Regla:
--- - La eliminación de registros es una operación restringida de alto impacto.
--- - Se reserva exclusivamente a usuarios con facultad de publicación (can_publish = true)
---   en su área (Directores) o globalmente (Admin / Editor Global DCC).
--- - Los Delegados de Área NO tienen privilegios de DELETE; cualquier descarte debe
---   ser ejecutado o autorizado por el Director del área.
+-- - El borrado físico (DELETE) es una operación destructiva reservada
+--   exclusivamente al Admin global (role = 'admin' AND area_scope = 'ALL').
+-- - Directores de Área, DCC y Delegados NO ejecutan DELETE físico; para retirar
+--   contenido publicado o concluido en el flujo editorial se utiliza 'archived'.
 -- ============================================================================
 CREATE POLICY "cms_content_delete_policy"
 ON public.cms_events
 FOR DELETE
 TO authenticated
 USING (
-    public.can_publish_content(area)
+    EXISTS (
+        SELECT 1
+        FROM public.cms_user_permissions p
+        WHERE p.user_id = auth.uid()
+          AND p.role = 'admin'
+          AND p.area_scope = 'ALL'
+    )
 );
 ```
 
 ---
 
-### 8.4 Regla de Protección contra Modificación Directa de Contenido Publicado
+### 8.4 Regla de Protección contra Modificación de Contenido Publicado y Trazabilidad
 
-Para cumplir con el requerimiento de negocio y salvaguardar la integridad de la landing pública frente a ediciones no supervisadas:
+Para cumplir con el modelo editorial de `CMS-1` y salvaguardar la integridad de la landing pública frente a ediciones o retiros no autorizados:
 
-1. **Garantía mediante RLS (`WITH CHECK`)**:
-   * Cuando un Delegado de Área ejecuta una sentencia `UPDATE` sobre un registro que se encuentra en `status = 'published'`, la cláusula `WITH CHECK` evalúa si el nuevo estado cumple `status IN ('draft', 'pending_review')`.
-   * Si el Delegado intenta modificar el título, fecha, descripción o imágenes de un registro manteniendo `status = 'published'`, la política de seguridad RLS bloquea inmediatamente la transacción (`new row violates row-level security policy`).
-   * Para que la mutación sea aprobada por PostgreSQL, el Delegado debe explícitamente enviar `status: 'pending_review'`. Al hacerlo:
-     * El contenido publicado deja de ser visible al público general (`SELECT` público filtra exclusivamente `status = 'published'`).
-     * El cambio queda en cola de espera de revisión para que el Director de Área o DCC audite las modificaciones y ejecute la publicación final.
+1. **Aislamiento de `delegate` mediante RLS (`USING` + `WITH CHECK`)**:
+   * Un Delegado (`delegate`, `can_publish = false`) únicamente puede ejecutar `UPDATE` sobre registros cuyo estado actual sea `'draft'` o `'pending_review'`.
+   * Si un Delegado intenta editar, alterar o despublicar un registro que ya está en `'published'` (o `'archived'`), la cláusula `USING` excluye la fila y PostgreSQL rechaza la operación.
+   * **¿Quién puede despublicar o archivar contenido publicado?**: Exclusivamente los usuarios que cumplen `public.can_publish_content(area_scope)` (el **Director de Área** correspondiente, **DCC** con facultad de publicación o **Admin Global**). Para retirar contenido del portal público sin eliminar datos históricos, el flujo editorial estándar es pasar el registro a `status = 'archived'`, dejando el `DELETE` físico reservado solo al `admin` global.
 
-2. **Trigger Opcional de Auditoría de Transiciones (`enforce_cms_status_transition`)**:
-   Como capa adicional de defensa en profundidad (*defense-in-depth*), se define un trigger que valida y registra la transición de estados antes de cualquier mutación:
+2. **Trigger Opcional de Auditoría de Transiciones (`check_cms_content_transition`)**:
+   Como capa adicional de defensa en profundidad (*defense-in-depth*), se define un trigger que valida y bloquea cualquier transición indebida antes de ejecutar la escritura:
 
 ```sql
 CREATE OR REPLACE FUNCTION public.check_cms_content_transition()
@@ -436,17 +434,17 @@ AS $$
 DECLARE
     is_publisher BOOLEAN;
 BEGIN
-    -- Validar si el usuario en sesión es publicador para el área de la fila
-    is_publisher := public.can_publish_content(OLD.area);
+    -- Validar si el usuario en sesión es publicador para el area_scope de la fila
+    is_publisher := public.can_publish_content(OLD.area_scope);
 
-    -- Si no es publicador e intenta alterar una fila publicada manteniéndola en 'published'
-    IF NOT is_publisher AND OLD.status = 'published' AND NEW.status = 'published' THEN
-        RAISE EXCEPTION 'Operación denegada: Un Delegado no puede modificar directamente contenido publicado sin regresarlo a estado pending_review.';
+    -- Un Delegado no puede modificar, despublicar ni archivar filas en 'published' o 'archived'
+    IF NOT is_publisher AND OLD.status IN ('published', 'archived') THEN
+        RAISE EXCEPTION 'Operación denegada: Un Delegado no puede modificar ni despublicar contenido en estado %.', OLD.status;
     END IF;
 
-    -- Si no es publicador e intenta elevar el estado a 'published'
-    IF NOT is_publisher AND NEW.status = 'published' THEN
-        RAISE EXCEPTION 'Operación denegada: No cuentas con permisos de publicación para el área %.', OLD.area;
+    -- Un Delegado no puede elevar el estado hacia 'published' ni 'archived'
+    IF NOT is_publisher AND NEW.status IN ('published', 'archived') THEN
+        RAISE EXCEPTION 'Operación denegada: No cuentas con permisos de publicación o archivo para el área %.', OLD.area_scope;
     END IF;
 
     -- Actualizar timestamp de auditoría
