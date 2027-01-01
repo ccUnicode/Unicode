@@ -97,15 +97,17 @@ export function getEventsFallback(): CmsEvent[] {
 }
 
 /**
- * Configuración de respaldo por defecto para /call ante fallas de base de datos.
+ * Configuración de respaldo segura para /call ante indisponibilidad de base de datos.
+ * Mantiene `enabled: false` y fechas por confirmar para no inventar plazos ni habilitar
+ * postulaciones cuando el estado real no pudo verificarse.
  */
 export function getCallConfigFallback(): CmsCallPublicSettings {
   return {
-    enabled: true,
-    title: 'Convocatoria General',
-    subtitle: 'Únete al Centro Cultural UNICODE',
+    enabled: false,
+    title: 'Convocatoria UNICODE',
+    subtitle: 'Estado y fechas por confirmar',
     heroDescription:
-      'Buscamos estudiantes apasionados por la tecnología, la innovación y el trabajo en equipo.',
+      'No pudimos consultar el estado actual de la convocatoria en este momento. Vuelve a intentarlo en unos minutos o revisa nuestras redes oficiales.',
     opensAt: null,
     closesAt: null,
     extensionAt: null,
@@ -113,18 +115,18 @@ export function getCallConfigFallback(): CmsCallPublicSettings {
       {
         id: 'stage-1',
         title: 'Inscripciones y Postulación',
-        description: 'Registro de datos personales y área de interés.',
-        startDate: new Date().toISOString(),
-        endDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-        status: 'active',
+        description: 'Fechas por confirmar.',
+        startDate: '',
+        endDate: '',
+        status: 'upcoming',
         order: 1,
       },
       {
         id: 'stage-2',
         title: 'Evaluación y Entrevistas',
-        description: 'Revisión de perfiles y entrevistas por directores de área.',
-        startDate: new Date(Date.now() + 8 * 24 * 60 * 60 * 1000).toISOString(),
-        endDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+        description: 'Fechas por confirmar.',
+        startDate: '',
+        endDate: '',
         status: 'upcoming',
         order: 2,
       },
@@ -136,10 +138,10 @@ export function getCallConfigFallback(): CmsCallPublicSettings {
         description: 'Desarrollo de software, investigación tecnológica y proyectos open-source.',
         requirements: ['Compromiso semanal de 6 horas', 'Interés en desarrollo web o IA'],
         profiles: ['Frontend Developer', 'Backend Developer', 'Data Analyst'],
-        enabled: true,
+        enabled: false,
       },
     ],
-    registrationUrl: '/postular',
+    registrationUrl: null,
   };
 }
 
